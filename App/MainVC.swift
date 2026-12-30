@@ -559,8 +559,11 @@ final class SelfTestVC: UIViewController {
         film.webWidth = { 300 }
         film.hostBounds = { CGRect(x: 0, y: 0, width: 300, height: 200) }
         film.js = { [weak self] s in self?.last = s }
-        film.rect("{\"x\":0,\"y\":0,\"w\":300,\"h\":200,\"iw\":300}")
-        film.play(["url": url, "id": 1, "title": "selftest"])
+        // As in the app: the film is started first, the page tells the place a little later; it starts at 20 s.
+        film.play(["url": url, "id": 1, "title": "selftest", "start": 20])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.film.rect("{\"x\":0,\"y\":0,\"w\":300,\"h\":200,\"iw\":300}")
+        }
         var n = 0
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
             guard let self = self else { return }

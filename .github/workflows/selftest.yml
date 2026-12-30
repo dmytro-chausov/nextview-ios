@@ -15,7 +15,8 @@ jobs:
             -c:v libx265 -preset ultrafast -b:v 3M -tag:v hvc1 -c:a ac3 -b:a 384k -ac 6 -pix_fmt yuv420p -f matroska test.mkv
           ffprobe -v error -show_entries stream=codec_name,channels,width,height -of csv=p=0 test.mkv
           ls -la test.mkv
-          (python3 -m http.server 8099 --bind 127.0.0.1 >/tmp/http.log 2>&1 &)
+          pip3 install --break-system-packages rangehttpserver 2>&1 | tail -1
+          (python3 -m RangeHTTPServer 8099 >/tmp/http.log 2>&1 &)
       - name: Build for simulator
         run: |
           brew install xcodegen
