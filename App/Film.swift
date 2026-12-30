@@ -64,6 +64,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     private var speed: Float = 1
     private var want = FilmSize(), cur = FilmSize() // the size asked by the page, the size that plays
     private var sizeWork: DispatchWorkItem?
+    private var toldAt = Date(), healed = 0 // the last word about pause / play, and how often it had to be said again
     private var events: [String] = []
     private var timer: Timer?
     private var curUrl = "", title = ""
@@ -412,7 +413,8 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         guard let p = player else { return }
         if wantPlay == pause { pauseSeq += 1 }
         wantPlay = !pause
-        if pause { if p.isPlaying { p.pause() } } else { if !p.isPlaying { p.play() } }
+        toldAt = Date(); healed = 0
+        if pause { if p.state != .paused { p.pause() } } else { if !p.isPlaying { p.play() } }
     }
 
     // MARK: commands from the page
@@ -533,6 +535,11 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 end(true, "no picture in \(Int(noPictureAt)) s, VLC: " + stateName(p) + " " + VLCLog.shared.tail().replacingOccurrences(of: "\"", with: "'"))
                 return
             }
+        }
+        // VLC did not do what it was told (it was just loading, say): once more, a few times at most.
+        if seen && healed < 3 && Date().timeIntervalSince(toldAt) > 2 && UIApplication.shared.applicationState == .active {
+            if wantPlay && p.state == .paused { healed += 1; toldAt = Date(); ev("stood by itself, goes on"); p.play() }
+            else if !wantPlay && p.isPlaying { healed += 1; toldAt = Date(); ev("went on by itself, paused"); p.pause() }
         }
         // A jump is over when the player tells its new place (standing still it tells none).
         if seeking, let c = clocks[ObjectIdentifier(p)], c.live || Date().timeIntervalSince(c.stamp) > (wantPlay ? 10 : 1.5) { seeking = false }

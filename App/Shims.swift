@@ -53,6 +53,64 @@ enum Shims {
     };})();
     """#
 
+    /// The page keeps a silent <video> as its clock while the app's player shows the film. As a real sound it fought with VLC
+    /// for the iPhone's sound: iOS stopped one of the two each time the other started, and the film stood and went by turns.
+    /// So for that silent track the <video> becomes a clock made of code: same properties and events, no sound at all.
+    static let clock = #"""
+    (function(){
+    if(window.__nvClock)return;window.__nvClock=1;
+    var urls={},mk=URL.createObjectURL,proto=HTMLMediaElement.prototype,src=Object.getOwnPropertyDescriptor(proto,'src');
+    URL.createObjectURL=function(b){var u=mk.apply(URL,arguments);
+      try{if(b&&b.type==='audio/wav'&&b.size>4044)urls[u]=(b.size-44)/4000}catch(e){}return u};
+    function now(){return performance.now()/1000}
+    function off(v){var c=v.__nvc;if(!c)return;v.__nvc=null;clearInterval(c.t);c.dead=true;c.names.forEach(function(n){try{delete v[n]}catch(e){}})}
+    function on(v,u){
+      off(v);try{proto.pause.call(v)}catch(e){}
+      if(v.hasAttribute('src')){Element.prototype.removeAttribute.call(v,'src');try{proto.load.call(v)}catch(e){}}
+      var c=v.__nvc={names:[],dur:urls[u],pos:0,at:0,rate:1,paused:true,ready:0,seeking:0,ended:false,muted:v.muted,vol:v.volume,load:0,t:0,dead:false};
+      function fire(n){if(!c.dead)v.dispatchEvent(new Event(n))}
+      function later(f){setTimeout(function(){if(!c.dead)f()},0)}
+      function time(){return Math.min(c.dur,c.paused||!c.ready?c.pos:c.pos+(now()-c.at)*c.rate)}
+      function mark(){c.pos=time();c.at=now()}
+      function tick(){if(c.paused||!c.ready)return;if(time()>=c.dur){c.pos=c.dur;c.paused=true;c.ended=true;clearInterval(c.t);fire('timeupdate');fire('pause');fire('ended');return}if(!c.seeking)fire('timeupdate')}
+      function run(){clearInterval(c.t);c.t=setInterval(tick,250)}
+      function open(){var k=++c.load;c.ready=0;c.pos=0;c.at=now();c.ended=false;c.seeking=0;
+        later(function(){if(k!==c.load)return;c.at=now();c.ready=4;fire('durationchange');fire('loadedmetadata');fire('loadeddata');fire('canplay');fire('canplaythrough');if(!c.paused)fire('playing')})}
+      function prop(n,g,s){c.names.push(n);Object.defineProperty(v,n,{configurable:true,get:g,set:s||function(){}})}
+      function fn(n,f){c.names.push(n);Object.defineProperty(v,n,{configurable:true,writable:true,value:f})}
+      function whole(){return{length:c.ready?1:0,start:function(){return 0},end:function(){return c.dur}}}
+      prop('src',function(){return u},function(x){assign(v,x)});
+      prop('currentSrc',function(){return u});
+      prop('duration',function(){return c.ready?c.dur:NaN});
+      prop('paused',function(){return c.paused});
+      prop('ended',function(){return c.ended});
+      prop('readyState',function(){return c.ready});
+      prop('networkState',function(){return 1});
+      prop('error',function(){return null});
+      prop('seeking',function(){return c.seeking>0});
+      prop('buffered',whole);prop('seekable',whole);
+      prop('currentTime',time,function(x){x=Number(x);if(!isFinite(x))throw new TypeError('currentTime');
+        c.pos=Math.max(0,Math.min(c.dur,x));c.at=now();if(!c.ready)return;c.ended=false;var k=++c.seeking;
+        later(function(){fire('seeking');if(k!==c.seeking)return;c.seeking=0;fire('timeupdate');fire('seeked')})});
+      prop('playbackRate',function(){return c.rate},function(x){x=Number(x);if(!(x>0)||x===c.rate)return;mark();c.rate=x;later(function(){fire('ratechange')})});
+      prop('volume',function(){return c.vol},function(x){x=Number(x);if(!(x>=0&&x<=1)||x===c.vol)return;c.vol=x;later(function(){fire('volumechange')})});
+      prop('muted',function(){return c.muted},function(x){x=!!x;if(x===c.muted)return;c.muted=x;later(function(){fire('volumechange')})});
+      fn('play',function(){if(c.ended){c.pos=0;c.ended=false}
+        if(c.paused){c.at=now();c.paused=false;run();later(function(){fire('play');if(c.ready&&!c.paused)fire('playing')})}
+        return Promise.resolve()});
+      fn('pause',function(){if(c.paused)return;mark();c.paused=true;clearInterval(c.t);later(function(){fire('timeupdate');fire('pause')})});
+      fn('load',open);
+      fn('getAttribute',function(n){return String(n).toLowerCase()==='src'?u:Element.prototype.getAttribute.call(v,n)});
+      fn('hasAttribute',function(n){return String(n).toLowerCase()==='src'||Element.prototype.hasAttribute.call(v,n)});
+      fn('removeAttribute',function(n){if(String(n).toLowerCase()==='src')off(v);Element.prototype.removeAttribute.call(v,n)});
+      fn('setAttribute',function(n,x){if(String(n).toLowerCase()==='src')assign(v,x);else Element.prototype.setAttribute.call(v,n,x)});
+      open();
+    }
+    function assign(v,x){if(Object.prototype.hasOwnProperty.call(urls,x))on(v,String(x));else{off(v);src.set.call(v,x)}}
+    Object.defineProperty(proto,'src',{configurable:true,enumerable:true,get:src.get,set:function(x){assign(this,x)}});
+    })();
+    """#
+
     /// The door of the first screen (home.html). __NV_DATA__ is replaced by what the screen shows.
     static let home = #"""
     window.NVHome=(function(){

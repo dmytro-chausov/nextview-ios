@@ -279,6 +279,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         uc.removeAllUserScripts()
         // The door is always there (home, brightness, AirPlay button); the app's own player (VLC) only when it is switched on.
         uc.addUserScript(WKUserScript(source: Shims.page.replacingOccurrences(of: "__NV_INIT__", with: initJson), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if ownPlayer { uc.addUserScript(WKUserScript(source: Shims.clock, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
         uc.addUserScript(WKUserScript(source: Shims.cred, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
 
