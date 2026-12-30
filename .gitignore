@@ -1,3 +1,5 @@
 *.xcodeproj
+*.xcworkspace
+Pods/
 Payload/
 *.ipa

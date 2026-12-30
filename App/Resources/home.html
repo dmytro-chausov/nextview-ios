@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>NextView</title>
+<style>
+:root { --bg: #0b0b10; --card: rgba(255,255,255,.045); --line: rgba(255,255,255,.08); --text: #f4f2fb; --dim: rgba(236,232,250,.58); --faint: rgba(236,232,250,.36); --a1: #a78bfa; --a2: #7c3aed; --a3: #ec4899; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+body { overflow-x: hidden; }
+/* Soft moving light behind everything */
+.aurora { position: fixed; top: -20%; right: -20%; bottom: -20%; left: -20%; z-index: 0; pointer-events: none; opacity: .55; }
+.aurora i { position: absolute; border-radius: 50%; }
+.aurora i:nth-child(1) { width: 60vmax; height: 60vmax; left: -10vmax; top: -22vmax; background: radial-gradient(circle, rgba(124,58,237,.55), transparent 65%); }
+.aurora i:nth-child(2) { width: 50vmax; height: 50vmax; right: -18vmax; top: 8vmax; background: radial-gradient(circle, rgba(236,72,153,.28), transparent 65%); }
+.aurora i:nth-child(3) { width: 45vmax; height: 45vmax; left: 10vmax; bottom: -25vmax; background: radial-gradient(circle, rgba(59,130,246,.22), transparent 65%); }
+.grain { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 0; pointer-events: none; opacity: .5; background: linear-gradient(180deg, transparent, rgba(11,11,16,.7) 70%, var(--bg)); }
+
+main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 auto; padding: 34px 18px 40px; }
+@media (min-width: 760px) and (min-height: 520px) { main { padding-top: 7vh; } }
+
+/* Head */
+.head { display: flex; align-items: center; animation: rise .5s ease both; }
+.logo { width: 52px; height: 52px; margin-right: 14px; border-radius: 16px; flex: none; overflow: hidden; box-shadow: 0 4px 12px -6px rgba(124,58,237,.7); }
+.logo svg { display: block; width: 52px; height: 52px; }
+.brand { font-size: 27px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+.head > div.who { flex: 1; min-width: 0; }
+.brand span { background: linear-gradient(90deg, #fff, #d7c8ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hello { margin-top: 3px; font-size: 13.5px; color: var(--dim); }
+.quit { width: 40px; height: 40px; margin: -6px -6px 0 8px; flex: none; align-self: flex-start; border: 0; border-radius: 50%; padding: 0; background: rgba(255,255,255,.07); display: flex; align-items: center; justify-content: center; cursor: pointer; outline: 0; }
+.quit svg { width: 20px; height: 20px; fill: var(--dim); }
+.quit:active { background: rgba(255,255,255,.16); }
+.drop { display: block; margin: 6px 6px 4px; padding: 9px 8px; border: 0; background: none; outline: 0; font: inherit; font-size: 13.5px; font-weight: 600; color: #fda4af; cursor: pointer; text-align: left; }
+.drop.sure { color: #fff; background: rgba(244,63,94,.35); border-radius: 12px; }
+.thumb img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 15px; object-fit: cover; }
+.thumb.pic { height: 72px; border-radius: 12px; color: transparent; text-shadow: none; }
+.thumb.pic img { border-radius: 12px; }
+
+.sect { margin-top: 26px; animation: rise .5s ease both; }
+.sect:nth-of-type(2) { animation-delay: .05s; } .sect:nth-of-type(3) { animation-delay: .1s; } .sect:nth-of-type(4) { animation-delay: .15s; }
+@keyframes rise { from { opacity: 0; } }
+.cap { display: flex; align-items: center; justify-content: space-between; margin: 0 4px 10px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.cap button { margin: 0; border: 0; background: none; outline: 0; font-family: inherit; cursor: pointer; font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--a1); padding: 4px 2px; }
+
+/* Continue watching: a row that scrolls sideways */
+.cont { display: flex; align-items: flex-start; overflow-x: auto; margin: 0 -18px; padding: 0 18px 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.cont::-webkit-scrollbar { display: none; }
+.cw { position: relative; flex: none; width: 156px; margin-right: 10px; padding: 0; border: 0; background: none; outline: 0; text-align: left; color: #fff; font: inherit; cursor: pointer; }
+.cw:last-child { margin-right: 0; }
+.cw .pic { position: relative; display: block; width: 156px; height: 88px; border-radius: 14px; overflow: hidden; background: rgba(255,255,255,.08); }
+.cw .pic img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.cw .pic .pl { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; }
+.cw .pic .pl svg { width: 18px; height: 18px; fill: #fff; }
+.cw .pic .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.25); }
+.cw .pic .bar i { display: block; height: 100%; background: var(--a1); }
+.cw b { display: block; margin-top: 7px; font-size: 13.5px; font-weight: 600; line-height: 1.25; max-height: 2.5em; overflow: hidden; word-wrap: break-word; }
+.cw small { display: block; margin-top: 2px; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cw:active .pic { opacity: .8; }
+.cw:focus .pic { box-shadow: 0 0 0 3px var(--a1); }
+
+/* Downloaded videos: a row like a room's, with a line of how much has come */
+.dl .thumb { background: rgba(139,92,246,.22); }
+.dl .thumb svg { width: 24px; height: 24px; fill: #c4b5fd; }
+.dl.off { cursor: default; }
+.dl .line { height: 3px; margin-top: 6px; border-radius: 2px; background: rgba(255,255,255,.14); overflow: hidden; }
+.dl .line i { display: block; height: 100%; background: var(--a1); }
+.dl .t small.bad { color: #fda4af; }
+.x.sure { background: rgba(244,63,94,.4); }
+.x.sure svg { fill: #fff; }
+
+/* A TV remote: what the arrows have chosen is framed (only while keys are used, not after a touch) */
+.opt.more { margin-top: 10px; }
+.keys a:focus, .keys button:focus, .keys input:focus, .keys [tabindex]:focus { outline: 3px solid #fff; outline-offset: 3px; }
+.keys .cw:focus .pic { box-shadow: none; }
+
+/* Library hero */
+.hero { position: relative; overflow: hidden; display: flex; align-items: center; width: 100%; padding: 13px 14px; border: 0; border-radius: 20px; text-align: left; color: #fff; font: inherit; font-size: 16px; cursor: pointer;
+	background: linear-gradient(135deg, rgba(139,92,246,.95), rgba(109,40,217,.95) 55%, rgba(190,24,93,.85)); box-shadow: inset 0 1px 0 rgba(255,255,255,.25); transition: transform .15s, box-shadow .15s; }
+.hero::after { content: ""; position: absolute; right: -40px; top: -60px; width: 180px; height: 180px; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.22), transparent 70%); pointer-events: none; }
+.hero:active { transform: scale(.985); }
+.hero .ico { width: 38px; height: 38px; margin-right: 12px; flex: none; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.18); box-shadow: inset 0 1px 0 rgba(255,255,255,.25); }
+.hero .ico svg { width: 22px; height: 22px; fill: #fff; }
+.hero .t { flex: 1; min-width: 0; }
+.hero .t b { display: block; font-size: 16px; font-weight: 700; }
+.hero .t small { display: block; margin-top: 1px; font-size: 12.5px; opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero .go { width: 30px; height: 30px; margin-left: 12px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.2); }
+.hero .go svg { width: 18px; height: 18px; fill: #fff; }
+
+/* Glass card with a field */
+.glass { border: 1px solid var(--line); border-radius: 22px; background: var(--card); padding: 6px; box-shadow: 0 6px 16px -12px rgba(0,0,0,.8); }
+.field { display: flex; align-items: center; padding-left: 14px; border-radius: 17px; background: rgba(0,0,0,.28); border: 1px solid transparent; transition: border-color .15s, background .15s; }
+.field.focus { border-color: rgba(167,139,250,.6); background: rgba(0,0,0,.4); }
+.field svg.lead { width: 19px; height: 19px; margin-right: 9px; flex: none; fill: var(--faint); }
+.field input { flex: 1; min-width: 0; height: 50px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 15.5px; }
+.field input::placeholder { color: var(--faint); }
+.btn { flex: none; height: 42px; margin: 4px; padding: 0 16px; border: 0; border-radius: 14px; font: inherit; font-size: 14.5px; font-weight: 650; color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+	background: linear-gradient(135deg, #8b5cf6, #6d28d9); box-shadow: 0 6px 16px -6px rgba(124,58,237,.9); transition: transform .12s, opacity .15s; }
+.btn:active { transform: scale(.96); }
+.btn svg { width: 18px; height: 18px; fill: #fff; vertical-align: middle; }
+.btn svg + span { margin-left: 7px; vertical-align: middle; }
+.btn.ghost { background: rgba(255,255,255,.08); box-shadow: none; color: #e6defe; }
+.btn.round { width: 42px; padding: 0; justify-content: center; }
+.hint { margin: 8px 10px 4px; font-size: 12.5px; line-height: 1.4; color: var(--faint); }
+.err { margin: 8px 10px 4px; font-size: 13px; color: #fda4af; display: none; }
+.err.on { display: block; animation: shake .3s; }
+@keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+
+/* Rooms */
+.rooms { display: block; }
+.rooms .room + .room { margin-top: 10px; }
+.room { position: relative; display: flex; align-items: center; padding: 12px 8px 12px 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); cursor: pointer; transition: transform .15s, background .15s, opacity .25s, max-height .3s, margin .3s, padding .3s; max-height: 120px; overflow: hidden; }
+.room:active { transform: scale(.985); background: rgba(255,255,255,.07); }
+.room.gone { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; margin-top: -10px; border-width: 0; }
+.thumb { position: relative; width: 50px; height: 50px; margin-right: 13px; flex: none; border-radius: 15px; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.thumb .pl { position: absolute; right: -4px; bottom: -4px; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.thumb .pl svg { width: 12px; height: 12px; margin-left: 1px; fill: #6d28d9; }
+.room .t { flex: 1; min-width: 0; }
+.room .t b { display: block; font-size: 15.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room .t small { display: flex; align-items: center; margin-top: 3px; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; }
+.room .t small i { width: 3px; height: 3px; margin: 0 6px; border-radius: 50%; background: var(--faint); flex: none; }
+.x { width: 38px; height: 38px; flex: none; border: 0; border-radius: 50%; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; }
+.x svg { width: 18px; height: 18px; fill: var(--faint); }
+.x:active { background: rgba(255,255,255,.08); }
+.empty { padding: 22px 16px; border: 1px dashed rgba(255,255,255,.12); border-radius: 20px; text-align: center; font-size: 13.5px; line-height: 1.45; color: var(--faint); }
+
+/* Settings row */
+.opt { display: flex; align-items: center; padding: 14px 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); cursor: pointer; }
+.opt .t { flex: 1; min-width: 0; }
+.opt .t b { display: block; font-size: 15px; font-weight: 600; }
+.opt .t small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+.sw { position: relative; margin-left: 12px; width: 48px; height: 28px; flex: none; border-radius: 99px; background: rgba(255,255,255,.14); transition: background .2s; }
+.sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); transition: transform .2s; }
+.opt.on .sw { background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+.opt.on .sw::after { transform: translateX(20px); }
+.warn { margin-top: 18px; padding: 12px 14px; border: 1px solid rgba(251,191,36,.35); border-radius: 16px; background: rgba(251,191,36,.08); font-size: 13px; line-height: 1.4; color: #fde68a; }
+.foot { margin-top: 26px; text-align: center; font-size: 12px; color: var(--faint); }
+
+/* Undo bar */
+.toast { white-space: nowrap; position: fixed; left: 50%; bottom: 22px; z-index: 5; display: flex; align-items: center; padding: 10px 10px 10px 18px; border-radius: 16px; background: rgba(36,34,48,.96); border: 1px solid var(--line); box-shadow: 0 8px 20px -8px rgba(0,0,0,.8); font-size: 14px; transform: translate(-50%, 140%); opacity: 0; transition: transform .25s, opacity .25s; max-width: calc(100% - 32px); }
+.toast.on { transform: translate(-50%, 0); opacity: 1; }
+.toast button { margin-left: 14px; border: 0; background: rgba(167,139,250,.16); color: #d6c8ff; font: inherit; font-weight: 700; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .aurora i, .head, .sect { animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="aurora"><i></i><i></i><i></i></div>
+<div class="grain"></div>
+<main>
+	<div class="head">
+		<div class="logo"><svg viewBox="0 0 108 108"><defs><linearGradient id="lgbg" x1="0.09" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#9F7AEA"/><stop offset=".55" stop-color="#6D28D9"/><stop offset="1" stop-color="#2E1065"/></linearGradient></defs><rect width="108" height="108" fill="url(#lgbg)"/><path d="M-10,92 C20,60 60,70 118,30 L118,118 L-10,118z" fill="#fff" fill-opacity=".13"/><path d="M54,28 A26,26 0 1 0 80,54" stroke="#DDD6FE" stroke-width="4.5" stroke-linecap="round" fill="none"/><path d="M64,29.5 A26,26 0 0 1 78.5,44" stroke="#DDD6FE" stroke-opacity=".5" stroke-width="4.5" stroke-linecap="round" fill="none"/><path d="M46.5,41.5 L46.5,66.5 Q46.5,69 48.7,67.7 L68.5,55.2 Q70.5,54 68.5,52.8 L48.7,40.3 Q46.5,39 46.5,41.5z" fill="#fff"/></svg></div>
+		<div class="who"><div class="brand"><span>NextView</span></div><div class="hello" id="hello"></div></div>
+		<button type="button" class="quit" id="quit"><svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+	</div>
+
+	<section class="sect" id="libSect">
+		<div class="cap"><span data-t="library"></span><button type="button" id="change" hidden data-t="change"></button></div>
+		<div class="hero" id="hero" role="button" tabindex="0" hidden>
+			<span class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm2-4h12v2H6zm14 8H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-10 9.5v-7l6 3.5z"/></svg></span>
+			<span class="t"><b data-t="openLib"></b><small id="host"></small></span>
+			<span class="go"><svg viewBox="0 0 24 24"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg></span>
+		</div>
+		<form class="glass" id="srvForm" hidden>
+			<div class="field">
+				<svg class="lead" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
+				<input id="srv" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="cloud.example.com">
+				<button class="btn round" type="submit" aria-label="Go"><svg viewBox="0 0 24 24"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg></button>
+			</div>
+			<div class="hint" data-t="srvHint"></div>
+			<div class="err" id="srvErr" data-t="badSrv"></div>
+			<button type="button" class="drop" id="drop" hidden></button>
+		</form>
+	</section>
+
+	<section class="sect" id="contSect" hidden>
+		<div class="cap"><span data-t="cont"></span></div>
+		<div class="cont" id="cont"></div>
+	</section>
+
+	<section class="sect" id="dlSect" hidden>
+		<div class="cap"><span data-t="dl"></span></div>
+		<div class="rooms" id="dls"></div>
+	</section>
+
+	<section class="sect">
+		<div class="cap"><span data-t="join"></span></div>
+		<form class="glass" id="roomForm">
+			<div class="field">
+				<svg class="lead" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
+				<input id="link" type="url" inputmode="url" autocapitalize="off" spellcheck="false" data-ph="roomPh">
+				<button class="btn ghost" type="button" id="paste"><svg viewBox="0 0 24 24"><path d="M19 2h-4.18C14.4.84 13.3 0 12 0S9.6.84 9.18 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></svg><span data-t="paste"></span></button>
+				<button class="btn round" type="submit" id="roomGo" hidden aria-label="Go"><svg viewBox="0 0 24 24"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg></button>
+			</div>
+			<div class="err" id="roomErr" data-t="badRoom"></div>
+		</form>
+	</section>
+
+	<section class="sect">
+		<div class="cap"><span data-t="rooms"></span></div>
+		<div class="rooms" id="rooms"></div>
+	</section>
+
+	<section class="sect">
+		<div class="cap"><span data-t="settings"></span></div>
+		<div class="opt" id="player" role="switch" tabindex="0">
+			<div class="t"><b data-t="player"></b><small data-t="playerHint"></small></div>
+			<div class="sw"></div>
+		</div>
+		<div class="opt more" id="notes" role="switch" tabindex="0">
+			<div class="t"><b data-t="notes"></b><small data-t="notesHint"></small></div>
+			<div class="sw"></div>
+		</div>
+		<div class="opt more" id="night" role="switch" tabindex="0">
+			<div class="t"><b data-t="night"></b><small data-t="nightHint"></small></div>
+			<div class="sw"></div>
+		</div>
+		<div class="opt more" id="direct" role="switch" tabindex="0">
+			<div class="t"><b data-t="direct"></b><small data-t="directHint"></small></div>
+			<div class="sw"></div>
+		</div>
+	</section>
+	<div class="warn" id="warn" hidden></div>
+	<div class="foot" id="foot"></div>
+</main>
+<div class="toast" id="toast"><span data-t="removed"></span><button type="button" id="undo" data-t="undo"></button></div>
+
+<script>
+(function () {
+	var T = {
+		en: { dl: 'Downloaded', dlRun: 'downloading {n} %', dlWait: 'waiting to start', dlFail: 'could not download', notes: 'Room notifications', notesHint: 'Tells when someone enters one of your rooms or the film starts. Checked about every 15 minutes, not instantly.', night: 'Night mode of the sound', nightHint: 'Quiet speech is louder, loud moments are softer. For watching at a low volume.', direct: 'Dolby and DTS straight to the receiver', directHint: 'The sound goes to a receiver or a soundbar untouched when it takes it. Switch off if there is no sound.', cont: 'Continue watching', left: '{n} min left', hello: 'Videos from your Nextcloud and rooms to watch together', library: 'Library', change: 'Change server', openLib: 'Open the library', srvHint: 'The address of your Nextcloud with NextView on it.', badSrv: 'Enter the server address, for example cloud.example.com', join: 'Join a room', roomPh: 'Room link', paste: 'Paste', badRoom: 'This does not look like a link to a NextView room.', rooms: 'My rooms', empty: 'Rooms you open appear here.', settings: 'Settings', player: 'Device player', playerHint: 'Plays heavy videos (HEVC, HDR, 5.1) with the phone\'s own decoder', removed: 'Room removed', undo: 'Undo', drop: 'Remove the server and sign out', dropSure: 'Tap again: the server is removed and you are signed out', quit: 'Close the app', room: 'Room', now: 'just now', min: '{n} min ago', h: '{n} h ago', d: '{n} d ago', ver: 'NextView for Android {v}', oldWv: 'This phone\'s WebView is old (Chrome {n}). Rooms use a compatibility mode and the library may not open. Update “Android System WebView” in Play Store.' },
+		ru: { dl: 'Скачанное', dlRun: 'скачивается {n} %', dlWait: 'ждёт начала', dlFail: 'не удалось скачать', notes: 'Уведомления о комнатах', notesHint: 'Сообщает, когда в вашу комнату кто-то зашёл или начался просмотр. Проверка примерно раз в 15 минут, не мгновенно.', night: 'Ночной режим звука', nightHint: 'Тихая речь громче, громкие моменты тише. Чтобы смотреть на малой громкости.', direct: 'Dolby и DTS напрямую на ресивер', directHint: 'Звук уходит на ресивер или саундбар без изменений, если он это умеет. Выключите, если звука нет.', cont: 'Продолжить просмотр', left: 'осталось {n} мин', hello: 'Видео из вашего Nextcloud и комнаты для совместного просмотра', library: 'Библиотека', change: 'Сменить сервер', openLib: 'Открыть библиотеку', srvHint: 'Адрес вашего Nextcloud, где стоит NextView.', badSrv: 'Введите адрес сервера, например cloud.example.com', join: 'Войти в комнату', roomPh: 'Ссылка на комнату', paste: 'Вставить', badRoom: 'Это не похоже на ссылку на комнату NextView.', rooms: 'Мои комнаты', empty: 'Здесь появятся комнаты, которые вы открывали.', settings: 'Настройки', player: 'Плеер устройства', playerHint: 'Тяжёлые видео (HEVC, HDR, 5.1) играет сам телефон', removed: 'Комната убрана', undo: 'Вернуть', drop: 'Убрать сервер и выйти', dropSure: 'Нажмите ещё раз: сервер уберётся, вы выйдете из Nextcloud', quit: 'Закрыть приложение', room: 'Комната', now: 'только что', min: '{n} мин назад', h: '{n} ч назад', d: '{n} дн назад', ver: 'NextView для Android {v}', oldWv: 'WebView на этом телефоне старый (Chrome {n}). Комнаты работают в режиме совместимости, библиотека может не открыться. Обновите «Android System WebView» в Play Маркете.' },
+		uk: { dl: 'Завантажене', dlRun: 'завантажується {n} %', dlWait: 'чекає початку', dlFail: 'не вдалося завантажити', notes: 'Сповіщення про кімнати', notesHint: 'Повідомляє, коли у вашу кімнату хтось зайшов або почався перегляд. Перевірка приблизно раз на 15 хвилин, не миттєво.', night: 'Нічний режим звуку', nightHint: 'Тиха мова гучніша, гучні моменти тихіші. Щоб дивитися на малій гучності.', direct: 'Dolby і DTS напряму на ресивер', directHint: 'Звук іде на ресивер або саундбар без змін, якщо він це вміє. Вимкніть, якщо звуку немає.', cont: 'Продовжити перегляд', left: 'залишилось {n} хв', hello: 'Відео з вашого Nextcloud і кімнати для спільного перегляду', library: 'Бібліотека', change: 'Змінити сервер', openLib: 'Відкрити бібліотеку', srvHint: 'Адреса вашого Nextcloud, де встановлено NextView.', badSrv: 'Введіть адресу сервера, наприклад cloud.example.com', join: 'Увійти в кімнату', roomPh: 'Посилання на кімнату', paste: 'Вставити', badRoom: 'Це не схоже на посилання на кімнату NextView.', rooms: 'Мої кімнати', empty: 'Тут з’являться кімнати, які ви відкривали.', settings: 'Налаштування', player: 'Плеєр пристрою', playerHint: 'Важкі відео (HEVC, HDR, 5.1) грає сам телефон', removed: 'Кімнату прибрано', undo: 'Повернути', drop: 'Прибрати сервер і вийти', dropSure: 'Натисніть ще раз: сервер прибереться, ви вийдете з Nextcloud', quit: 'Закрити застосунок', room: 'Кімната', now: 'щойно', min: '{n} хв тому', h: '{n} год тому', d: '{n} дн тому', ver: 'NextView для Android {v}', oldWv: 'WebView на цьому телефоні старий (Chrome {n}). Кімнати працюють у режимі сумісності, бібліотека може не відкритися. Оновіть «Android System WebView» у Play Маркеті.' }
+	}
+	var A = window.NVHome || {
+		// Stand-in for a browser preview: the app provides the real one.
+		data: function () { return JSON.stringify(window.__demo || { server: '', rooms: [], player: true, version: 'dev', lang: navigator.language }) },
+		library: function () { return true }, watch: function () {}, option: function () {}, playLocal: function () {}, dropLocal: function () {}, signOut: function () { if (window.__demo) window.__demo.server = '' }, quit: function () {}, room: function () { return true }, forget: function () {}, remember: function () {}, player: function () {}, paste: function () { return '' }
+	}
+	var D = {}
+	try { D = JSON.parse(A.data()) } catch (e) { D = {} }
+	var lang = String(D.lang || navigator.language || 'en').slice(0, 2).toLowerCase()
+	var L = T[lang] || T.en
+	function t(k, n) { return String(L[k] || T.en[k] || k).replace('{n}', n).replace('{v}', n) }
+	function $(id) { return document.getElementById(id) }
+	document.documentElement.lang = lang
+	Array.prototype.forEach.call(document.querySelectorAll('[data-t]'), function (e) { e.textContent = t(e.getAttribute('data-t')) })
+	Array.prototype.forEach.call(document.querySelectorAll('[data-ph]'), function (e) { e.placeholder = t(e.getAttribute('data-ph')) })
+	$('hello').textContent = t('hello')
+
+	function hostOf(u) { var m = /^https?:\/\/([^/?#]+)/i.exec(u || ''); return m ? m[1] : (u || '') }
+	function ago(ms) {
+		if (!ms) return ''
+		var s = Math.max(0, (Date.now() - ms) / 1000)
+		if (s < 90) return t('now')
+		if (s < 3600) return t('min', Math.round(s / 60))
+		if (s < 86400) return t('h', Math.round(s / 3600))
+		return t('d', Math.round(s / 86400))
+	}
+	// A colour for each room from its name, so the list is easy to tell apart.
+	var GR = [['#8b5cf6', '#ec4899'], ['#6366f1', '#06b6d4'], ['#f59e0b', '#ef4444'], ['#10b981', '#3b82f6'], ['#a855f7', '#6366f1'], ['#f43f5e', '#f59e0b']]
+	function grad(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; var g = GR[h % GR.length]; return 'linear-gradient(140deg,' + g[0] + ',' + g[1] + ')' }
+	function el(tag, cls, kids) { var e = document.createElement(tag); if (cls) e.className = cls; (kids || []).forEach(function (k) { if (k != null) e.appendChild(typeof k === 'string' ? document.createTextNode(k) : k) }); return e }
+	function icon(d) { var NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); var p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); s.appendChild(p); return s }
+	var PLAY = 'M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14z'
+	var CLOSE = 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'
+
+	// Library: a big button when the server is known, the address field otherwise.
+	var editing = false
+	function drawLib() {
+		var has = !!D.server && !editing
+		$('hero').hidden = !has
+		$('srvForm').hidden = has
+		$('change').hidden = !D.server
+		$('change').textContent = editing ? (lang === 'en' ? 'Cancel' : lang === 'uk' ? 'Скасувати' : 'Отмена') : t('change')
+		$('host').textContent = hostOf(D.server)
+		if (!has) $('srv').value = D.server ? D.server.replace(/^https:\/\//i, '') : ''
+		$('drop').hidden = !(D.server && editing)
+		unsure()
+	}
+	// "Remove the server" asks once more in its own place (a WebView page has no system question box here).
+	var sureTimer = 0
+	function unsure() { clearTimeout(sureTimer); $('drop').classList.remove('sure'); $('drop').textContent = t('drop') }
+	$('drop').onclick = function () {
+		if (!$('drop').classList.contains('sure')) {
+			$('drop').classList.add('sure'); $('drop').textContent = t('dropSure')
+			clearTimeout(sureTimer); sureTimer = setTimeout(unsure, 5000)
+			return
+		}
+		try { A.signOut() } catch (e) { /* older app */ }
+		D.server = ''; editing = true; drawLib(); $('srv').value = ''
+	}
+	$('quit').setAttribute('aria-label', t('quit'))
+	$('quit').onclick = function () { try { A.quit() } catch (e) { /* older app */ } }
+	$('hero').onclick = function () { A.library(D.server) }
+	$('change').onclick = function () { editing = !editing; drawLib(); if (editing) setTimeout(function () { $('srv').focus(); $('srv').select() }, 50) }
+	$('srvForm').onsubmit = function (e) {
+		e.preventDefault()
+		var v = $('srv').value.trim()
+		$('srvErr').classList.remove('on')
+		if (!v || !A.library(v)) { void $('srvErr').offsetWidth; $('srvErr').classList.add('on') }
+	}
+
+	// Room by link: "Paste" while the field is empty, the arrow once there is text.
+	function roomBtns() { var any = !!$('link').value.trim(); $('paste').hidden = any; $('roomGo').hidden = !any }
+	Array.prototype.forEach.call(document.querySelectorAll('.field input'), function (i) {
+		i.addEventListener('focus', function () { i.parentNode.classList.add('focus') })
+		i.addEventListener('blur', function () { i.parentNode.classList.remove('focus') })
+	})
+	$('link').addEventListener('input', function () { roomBtns(); $('roomErr').classList.remove('on') })
+	$('paste').onclick = function () { var s = ''; try { s = A.paste() || '' } catch (e) { s = '' } if (s) { $('link').value = s.trim(); roomBtns(); go() } else $('link').focus() }
+	function go() {
+		var v = $('link').value.trim()
+		$('roomErr').classList.remove('on')
+		if (!v) return
+		if (A.room(v)) { $('link').value = ''; roomBtns() } else { void $('roomErr').offsetWidth; $('roomErr').classList.add('on') }
+	}
+	$('roomForm').onsubmit = function (e) { e.preventDefault(); go() }
+
+	// My rooms: tap opens, the cross removes (with "Undo" for a few seconds).
+	var undoTimer = 0, lastGone = null
+	function drawRooms() {
+		var box = $('rooms'); box.textContent = ''
+		var list = D.rooms || []
+		if (!list.length) { box.appendChild(el('div', 'empty', [t('empty')])); return }
+		list.forEach(function (r) {
+			var name = r.title || t('room')
+			var first = (Array.from ? Array.from(name.trim())[0] : name.trim()[0]) || '•'
+			var th = el('div', 'thumb', [first.toUpperCase(), el('span', 'pl', [icon(PLAY)])])
+			th.style.background = grad(name)
+			if (r.poster && /^https:\/\//.test(r.poster)) {
+				// the film's poster over the letter; the letter stays when the picture does not come
+				var im = document.createElement('img'); im.alt = ''
+				im.onload = function () { th.classList.add('pic') }
+				im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im) }
+				im.src = r.poster
+				th.insertBefore(im, th.firstChild)
+			}
+			var meta = el('small', '', [hostOf(r.link)])
+			if (r.at) { meta.appendChild(el('i')); meta.appendChild(document.createTextNode(ago(r.at))) }
+			var x = el('button', 'x', [icon(CLOSE)]); x.type = 'button'; x.setAttribute('aria-label', 'Remove')
+			var row = el('div', 'room', [th, el('div', 't', [el('b', '', [name]), meta]), x])
+			row.tabIndex = 0; row.setAttribute('role', 'button')
+			row.onclick = function () { A.room(r.link) }
+			x.onclick = function (e) {
+				e.stopPropagation()
+				row.classList.add('gone')
+				lastGone = r
+				A.forget(r.link)
+				D.rooms = D.rooms.filter(function (o) { return o !== r })
+				setTimeout(function () { if (!D.rooms.length) drawRooms() }, 320)
+				$('toast').classList.add('on'); clearTimeout(undoTimer)
+				undoTimer = setTimeout(function () { $('toast').classList.remove('on'); lastGone = null }, 4500)
+			}
+			box.appendChild(row)
+		})
+	}
+	$('undo').onclick = function () {
+		if (!lastGone) return
+		A.remember(JSON.stringify(lastGone))
+		$('toast').classList.remove('on')
+		refresh()
+	}
+
+	// Downloaded: videos kept on the device. Tap plays (when it has all come), the cross removes after a second tap.
+	var DLICON = 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z', dlTimer = 0
+	function size(b) { if (!b) return ''; var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++ } return (b >= 10 || i === 0 ? Math.round(b) : b.toFixed(1)) + ' ' + u[i] }
+	function drawDl() {
+		var box = $('dls'), list = D.downloads || []
+		// the row being asked "sure?" keeps its answer through a redraw
+		var sure = box.querySelector('.x.sure'), sureFor = sure ? sure.getAttribute('data-f') : ''
+		box.textContent = ''
+		$('dlSect').hidden = !list.length
+		var busy = false
+		list.forEach(function (d) {
+			var done = d.state === 'done', bad = d.state === 'fail'
+			if (!done && !bad) busy = true
+			var meta = el('small', bad ? 'bad' : '', [bad ? t('dlFail') : done ? size(d.total) : d.state === 'wait' && !d.have ? t('dlWait') : t('dlRun', d.total > 0 ? Math.floor(d.have * 100 / d.total) : 0) + (d.total > 0 ? ' · ' + size(d.total) : '')])
+			var tt = el('div', 't', [el('b', '', [d.name]), meta])
+			if (!done && !bad) { var f = el('i'); f.style.width = (d.total > 0 ? Math.floor(d.have * 100 / d.total) : 0) + '%'; tt.appendChild(el('div', 'line', [f])) }
+			var x = el('button', 'x' + (sureFor === d.file ? ' sure' : ''), [icon(CLOSE)]); x.type = 'button'; x.setAttribute('aria-label', 'Remove'); x.setAttribute('data-f', d.file)
+			var row = el('div', 'room dl' + (done ? '' : ' off'), [el('div', 'thumb', [icon(done ? PLAY : DLICON)]), tt, x])
+			if (done) { row.tabIndex = 0; row.setAttribute('role', 'button'); row.onclick = function () { A.playLocal(d.file) } }
+			x.onclick = function (e) {
+				e.stopPropagation()
+				if (!x.classList.contains('sure')) { x.classList.add('sure'); setTimeout(function () { x.classList.remove('sure') }, 4000); return }
+				A.dropLocal(d.file)
+				D.downloads = (D.downloads || []).filter(function (o) { return o !== d })
+				drawDl()
+			}
+			box.appendChild(row)
+		})
+		clearTimeout(dlTimer)
+		// while something is coming, the numbers are asked again
+		if (busy) dlTimer = setTimeout(function () { try { D.downloads = JSON.parse(A.data()).downloads || [] } catch (e) { /* keep */ } drawDl() }, 2000)
+	}
+
+	// Continue watching: the app asks the server and hands the list in (window.nvContinue).
+	var CW = []
+	function drawCont() {
+		var box = $('cont'); box.textContent = ''
+		var list = D.server ? CW : []
+		$('contSect').hidden = !list.length
+		list.forEach(function (v) {
+			var pic = el('span', 'pic', [])
+			if (v.pic) { var im = document.createElement('img'); im.alt = ''; im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im) }; im.src = v.pic; pic.appendChild(im) } else pic.style.background = grad(String(v.name || ''))
+			pic.appendChild(el('span', 'pl', [icon(PLAY)]))
+			var done = v.duration > 0 ? Math.max(0.02, Math.min(1, v.position / v.duration)) : 0
+			var fill = el('i'); fill.style.width = Math.round(done * 100) + '%'
+			pic.appendChild(el('span', 'bar', [fill]))
+			var left = v.duration > 0 ? Math.max(1, Math.round((v.duration - v.position) / 60)) : 0
+			var b = el('button', 'cw', [pic, el('b', '', [String(v.name || '')]), left ? el('small', '', [t('left', left)]) : null])
+			b.type = 'button'
+			b.onclick = function () { A.watch(String(v.id)) }
+			box.appendChild(b)
+		})
+	}
+	window.nvContinue = function (list) { CW = list && list.length ? list : []; drawCont() }
+
+	function sw(id, on) { $(id).classList.toggle('on', !!on); $(id).setAttribute('aria-checked', on ? 'true' : 'false') }
+	// The sound switches belong to the app's own player: without it they are shown switched off and dimmed.
+	function drawPlayer() {
+		sw('notes', D.notes); sw('player', D.player); sw('night', D.player && D.night); sw('direct', D.player && D.direct !== false && !D.night)
+		$('night').style.opacity = D.player ? '' : '.45'
+		$('direct').style.opacity = D.player && !D.night ? '' : '.45'
+	}
+	$('player').onclick = function () { D.player = !D.player; drawPlayer(); A.player(D.player) }
+	$('notes').onclick = function () { D.notes = !D.notes; drawPlayer(); A.option('notes', D.notes) }
+	$('night').onclick = function () { if (!D.player) return; D.night = !D.night; drawPlayer(); A.option('night', D.night) }
+	$('direct').onclick = function () { if (!D.player || D.night) return; D.direct = D.direct === false; drawPlayer(); A.option('direct', D.direct) }
+
+	// A TV remote (or a keyboard): the arrows move the frame by where things are on the screen, OK presses.
+	var NAV = 'a[href], button, input, [tabindex]'
+	function seen(e) {
+		if (e.disabled || e.hidden || e.getAttribute('tabindex') === '-1') return null
+		if (e.id === 'undo' && !$('toast').classList.contains('on')) return null
+		var r = e.getBoundingClientRect()
+		if (r.width < 2 || r.height < 2) return null
+		for (var p = e; p && p !== document.body; p = p.parentElement) { if (p.hidden || getComputedStyle(p).display === 'none') return null }
+		return r
+	}
+	function step(dir, from) {
+		var all = document.querySelectorAll(NAV), best = null, bestD = 1e12, fr = from ? from.getBoundingClientRect() : null
+		for (var i = 0; i < all.length; i++) {
+			var e = all[i], r = e === from ? null : seen(e)
+			if (!r) continue
+			var main, cross
+			if (!fr) { main = r.top + window.pageYOffset; cross = r.left }
+			else {
+				var dx = r.left + r.width / 2 - fr.left - fr.width / 2, dy = r.top + r.height / 2 - fr.top - fr.height / 2
+				if (dir === 'left') { main = fr.left - r.right; cross = Math.max(0, r.top - fr.bottom, fr.top - r.bottom); if (dx >= 0) continue }
+				else if (dir === 'right') { main = r.left - fr.right; cross = Math.max(0, r.top - fr.bottom, fr.top - r.bottom); if (dx <= 0) continue }
+				else if (dir === 'up') { main = fr.top - r.bottom; cross = Math.max(0, r.left - fr.right, fr.left - r.right); if (dy >= 0) continue }
+				else { main = r.top - fr.bottom; cross = Math.max(0, r.left - fr.right, fr.left - r.right); if (dy <= 0) continue }
+				var inside = from.contains(e) || e.contains(from) // the cross inside a room's row
+				if (inside && (dir === 'up' || dir === 'down')) continue
+				if (main < -4 && !inside) continue
+				main = Math.max(0, main)
+				if ((dir === 'left' || dir === 'right') && cross > 0) continue // sideways only along a row
+			}
+			var d = main + cross * 3 + (cross > 0 ? 40 : 0)
+			if (d < bestD) { bestD = d; best = e }
+		}
+		return best
+	}
+	document.addEventListener('keydown', function (e) {
+		var k = e.key, dir = k === 'ArrowLeft' ? 'left' : k === 'ArrowRight' ? 'right' : k === 'ArrowUp' ? 'up' : k === 'ArrowDown' ? 'down' : ''
+		var a = document.activeElement, has = !!a && a !== document.body && !!seen(a)
+		if (k === 'Enter') {
+			document.documentElement.classList.add('keys')
+			if (has && a.tagName !== 'BUTTON' && a.tagName !== 'INPUT' && a.tagName !== 'A') { e.preventDefault(); a.click() }
+			return
+		}
+		if (!dir) return
+		document.documentElement.classList.add('keys')
+		if (has && a.tagName === 'INPUT' && a.value && (dir === 'left' || dir === 'right')) return // the caret moves
+		var to = step(dir, has ? a : null)
+		if (!to) return
+		e.preventDefault()
+		to.focus()
+		try { to.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } catch (err) { to.scrollIntoView(false) }
+	})
+	document.addEventListener('touchstart', function () { document.documentElement.classList.remove('keys') }, true)
+
+	function refresh() {
+		try { D = JSON.parse(A.data()) } catch (e) { /* keep */ }
+		editing = !D.server
+		drawLib(); drawCont(); drawDl(); drawRooms(); drawPlayer(); roomBtns()
+		$('warn').hidden = !(D.wv > 0 && D.wv < 64); $('warn').textContent = t('oldWv', D.wv)
+		$('foot').textContent = t('ver', D.version || '')
+	}
+	// The app calls this each time the screen is shown again.
+	window.nvShow = function () { refresh(); window.scrollTo(0, 0) }
+	refresh()
+})()
+</script>
+</body>
+</html>
