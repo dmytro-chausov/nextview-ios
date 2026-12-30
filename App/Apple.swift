@@ -128,8 +128,19 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     func volume(_ v: Double) { av.volume = Float(max(0, min(100, v)) / 100) }
     func sound(_ aid: Int) {}      // (the list it was given holds one sound track)
     func subtitles(_ sid: Int) {}  // (the page draws them)
-    func picture(_ on: Bool) {}
-    func hide() {}                 // iOS itself lets the sound go on
+    func picture(_ on: Bool) { if on && !gone && view.film.player == nil { view.film.player = av } }
+    /// The app goes out of sight: the sound goes on without a picture. (iOS stops a film whose picture still hangs on the
+    /// screen's layer.) The small window, when it was opened with its button, stays.
+    func hide() {
+        if gone || windowOpen { return }
+        view.film.player = nil
+        for t in [0.1, 0.4] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                guard let s = self, !s.gone, !s.paused, s.placed, s.over == nil, s.target == nil, s.view.film.player == nil, s.av.timeControlStatus == .paused else { return }
+                s.av.play()
+            }
+        }
+    }
     func seek(_ t: Double) {
         target = max(0, t); sent = Date()
         guard placed else { return }
@@ -213,12 +224,12 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
 
     // MARK: the small window
 
-    /// It is the film that is seen now: only this one may have the small window, and iOS opens it by itself when the app is left.
+    /// It is the film that is seen now: only this one may have the small window. It opens with its button only; without it the sound goes on when the app is left.
     func front() {
         guard pip == nil, !gone, AVPictureInPictureController.isPictureInPictureSupported() else { return }
         pip = AVPictureInPictureController(playerLayer: view.film)
         pip?.delegate = self
-        pip?.canStartPictureInPictureAutomaticallyFromInline = true
+        pip?.canStartPictureInPictureAutomaticallyFromInline = false
     }
     /// It is not the one that is seen any more.
     func back() { pip?.delegate = nil; pip = nil }
