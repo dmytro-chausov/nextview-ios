@@ -1,7 +1,8 @@
 """Asks App Store Connect whether everything is ready for an upload: registers the app's identifier if it is not there yet
 and checks that the app record exists. Uses only python and openssl. Prints no keys, names or addresses.
 Environment: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (text of the .p8), KEY_FILE (where to write the key).
-Arguments: the bundle identifier, and "register" to stop after the identifier."""
+Arguments: the bundle identifier, and "register" to stop after the identifier or "testers" to let the
+owner of the account test every build (internal group, needs no review by Apple)."""
 import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.appstoreconnect.apple.com/v1/"
@@ -99,6 +100,29 @@ if __name__ == "__main__":
     if sys.argv[2:] == ["register"]:
         sys.exit(0)
     q = urllib.parse.urlencode({"filter[bundleId]": bundle})
-    if not any(x["attributes"]["bundleId"] == bundle for x in call("apps?" + q)["data"]):
+    apps = [x for x in call("apps?" + q)["data"] if x["attributes"]["bundleId"] == bundle]
+    if not apps:
         sys.exit("::error::There is no app record yet: App Store Connect > Apps > + > New App, bundle ID " + bundle)
     print("App Store Connect is ready.")
+    app = apps[0]["id"]
+    if sys.argv[2:] == ["testers"]:
+        groups = [g for g in call("apps/%s/betaGroups?limit=50" % app)["data"] if g["attributes"].get("isInternalGroup")]
+        if not groups:
+            groups = [call("betaGroups", {"data": {"type": "betaGroups",
+                "attributes": {"name": "NextView", "isInternalGroup": True, "hasAccessToAllBuilds": True},
+                "relationships": {"app": {"data": {"type": "apps", "id": app}}}}})["data"]]
+            print("The internal group was made.")
+        group = groups[0]["id"]
+        print("Every build goes to the group by itself: %s" % groups[0]["attributes"].get("hasAccessToAllBuilds"))
+        if call("betaGroups/%s/betaTesters?limit=5" % group)["data"]:
+            print("The group has testers already.")
+        else:
+            owner = [u["attributes"] for u in call("users?limit=200")["data"] if "ACCOUNT_HOLDER" in u["attributes"].get("roles", [])]
+            if not owner:
+                sys.exit("::error::The owner of the account was not found")
+            call("betaTesters", {"data": {"type": "betaTesters",
+                "attributes": {"email": owner[0]["username"], "firstName": owner[0].get("firstName"), "lastName": owner[0].get("lastName")},
+                "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": group}]}}}})
+            print("The owner of the account is a tester now.")
+        builds = call("builds?filter[app]=%s&limit=5&sort=-uploadedDate" % app)["data"]
+        print("Builds at Apple: " + (", ".join("%s %s" % (b["attributes"]["version"], b["attributes"]["processingState"]) for b in builds) or "none"))

@@ -6,9 +6,10 @@ on:
     inputs:
       mac: { description: 'Runner', type: choice, options: [macos-26, macos-15, macos-15-intel], default: macos-26 }
       only_check: { description: 'Only check the secrets and register the identifier', type: boolean, default: false }
+      testers: { description: 'Only the group of testers and the state of the builds', type: boolean, default: false }
 permissions:
   contents: read
-concurrency: testflight-${{ inputs.mac }}
+concurrency: testflight-${{ (inputs.testers || inputs.only_check) && github.run_id || inputs.mac }}
 jobs:
   check: # быстро и без Mac: подходят ли ключи, есть ли у Apple имя приложения
     runs-on: ubuntu-latest
@@ -21,14 +22,14 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          MODE: ${{ inputs.only_check && 'register' || '' }}
+          MODE: ${{ inputs.only_check && 'register' || inputs.testers && 'testers' || '' }}
         run: |
           export KEY_FILE="$RUNNER_TEMP/key.p8"
           trap 'rm -f "$KEY_FILE"' EXIT
           python3 tools/asc.py app.nextview.ios $MODE
   testflight:
     needs: check
-    if: ${{ !inputs.only_check }}
+    if: ${{ !inputs.only_check && !inputs.testers }}
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 45
     env:
