@@ -64,6 +64,8 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         }
     }
     private var next: Next?
+    private var small: Small? // the small window: loading, or playing the film instead of VLC
+    private var smallOn: Bool { small?.on ?? false }
     private var nextTimer: Timer?
     private var nextBad = 0
     private var leaving: (p: VLCMediaPlayer, surface: UIView)?
@@ -134,10 +136,11 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
             open(url, aid, start, paused)
             return
         }
+        if small != nil && !smallOn { smallDrop() }
         // The page tells the place by its own clock; near enough means "go on from here".
         let now = position(p)
         let here = abs(start - now) < 4
-        if wantPlay == paused { wantPlay = !paused; rebase(p); if paused { p.pause() } else { p.play() } }
+        if wantPlay == paused { if smallOn { setPause(paused) } else { wantPlay = !paused; rebase(p); if paused { p.pause() } else { p.play() } } }
         if here && url == curUrl && want == cur { track(aid); applyTracks(); tell(); return }
         if here && canNext() { nextOpen(url, aid) } else { open(url, aid, here ? now : start, paused) }
         tell()
@@ -211,6 +214,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
 
     /// Seconds. Before the player has told its own time: the place it was opened at or sent to.
     private func position(_ p: VLCMediaPlayer) -> Double {
+        if let s = small, s.on, p === player { return s.pos }
         guard let c = clocks[ObjectIdentifier(p)] else { return Double(max(0, p.time.intValue)) / 1000 }
         guard c.live && p.isPlaying else { return max(0, c.ms / 1000) }
         let now = Date(), since = now.timeIntervalSince(c.stamp) * 1000 * c.rate
@@ -237,6 +241,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let ms = Double(p.time.intValue), now = Date()
         DispatchQueue.main.async { [weak self] in
             guard let self = self, var c = self.clocks[ObjectIdentifier(p)] else { return }
+            if self.smallOn { return }
             // Right after opening or a jump VLC may still tell an old place or 0: not believed for a moment.
             if !c.live && abs(ms - c.ms) > 15000 && now.timeIntervalSince(c.stamp) < 25 { return }
             if !c.live && ms <= 0 && c.ms > 2000 { return }
@@ -262,7 +267,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     }
 
     private func canNext() -> Bool {
-        guard let p = player, seen, nextBad < 2, leaving == nil, shown, UIApplication.shared.applicationState == .active else { return false }
+        guard let p = player, seen, small == nil, nextBad < 2, leaving == nil, shown, UIApplication.shared.applicationState == .active else { return false }
         let dur = Double(p.media?.length.intValue ?? 0) / 1000
         return dur <= 0 || dur - position(p) > 15
     }
@@ -402,6 +407,70 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         tell()
     }
 
+    // MARK: the small window
+
+    /// The page's button. `on` false: back into the page.
+    func smallWindow(_ on: Bool) {
+        guard let p = player, let a = address(curUrl) else { smallTold(false, "no film"); return }
+        if let s = small { if s.on { s.window(on) }; return }
+        guard on else { return }
+        guard seen, isList(curUrl), next == nil else { smallTold(false, "only for a film the server has prepared"); return }
+        let s = Small(AuthProxy.shared.wrap(a, size: cur, aid: wantAid))
+        small = s
+        s.speed = speed
+        s.surface.frame = view.bounds
+        s.surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(s.surface, at: 0) // under VLC's picture until they change places
+        s.onFail = { [weak self, weak s] why in
+            guard let self = self, let s = s, self.small === s else { return }
+            self.ev("small window: " + why)
+            self.smallTold(false, why)
+            if s.on { let at = s.pos; self.open(self.curUrl, self.wantAid, at, !self.wantPlay); self.tell() } else { self.smallDrop() }
+        }
+        s.onReady = { [weak self, weak s] in if let s = s { self?.smallCross(s) } }
+        s.onEnd = { [weak self] in self?.end(false, "") }
+        s.onWindow = { [weak self, weak s] open, back in
+            guard let self = self, let s = s, self.small === s else { return }
+            self.smallTold(open, "")
+            if !open && !back { self.setPause(true) } // closed with its cross: the film stands
+            self.tell()
+        }
+        s.wait(at: position(p) + (wantPlay ? 3 * Double(speed) : 0))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak s] in
+            guard let self = self, let s = s, self.small === s, !s.on else { return }
+            s.onFail("not ready in 15 s")
+        }
+    }
+
+    /// The new player stands at its second: when the film comes there, they change places.
+    private func smallCross(_ s: Small) {
+        guard small === s, !s.on, let p = player else { return }
+        let gap = s.target - position(p)
+        if wantPlay && gap < -0.5 { // loading took longer
+            s.seek(position(p) + 2 * Double(speed)) { [weak self, weak s] in if let s = s { self?.smallCross(s) } }
+            return
+        }
+        if (wantPlay && gap > 0.06) || !s.possible {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak s] in if let s = s { self?.smallCross(s) } }
+            return
+        }
+        Sound.keep(8)
+        s.take(play: wantPlay)
+        toldAt = Date()
+        applyVolume()
+        p.pause()
+        surface?.isHidden = true
+        ev("small window: iOS player took over")
+        s.window(true)
+        tell()
+    }
+
+    private func smallDrop() { small?.drop(); small = nil }
+
+    private func smallTold(_ on: Bool, _ why: String) {
+        js("window.__nvPip&&window.__nvPip(\(on ? "true" : "false"),\(why.isEmpty ? "false" : "true"))")
+    }
+
     private func leave() {
         guard let l = leaving else { return }
         leaving = nil
@@ -460,6 +529,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         if wantPlay == pause { pauseSeq += 1 }
         wantPlay = !pause
         toldAt = Date(); healed = 0
+        if let s = small, s.on { if pause { s.stand() } else { s.go() }; return }
         rebase(p)
         if pause { if p.state != .paused { p.pause() } } else { if !p.isPlaying { p.play() } }
     }
@@ -471,6 +541,10 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         if name == "seek" {
             if c.count > 1, let t = (c[1] as? NSNumber)?.doubleValue, t >= 0 {
                 seekSeq += 1
+                if let s = small {
+                    if s.on { seeking = true; s.seek(t) { [weak self] in self?.seeking = false; self?.tell() }; return }
+                    smallDrop(); smallTold(false, "the film was moved")
+                }
                 if next != nil { nextNow(t); return } // a jump loads anew anyway: straight in the new size
                 seeking = true
                 clocks[ObjectIdentifier(p)] = Clock(ms: t * 1000, stamp: Date(), live: false, rate: Double(speed))
@@ -483,7 +557,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         switch prop {
         case "pause": setPause((v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false))
         case "speed":
-            if let s = (v as? NSNumber)?.doubleValue, s >= 0.25, s <= 4 { speed = Float(s); setRate(p, speed) }
+            if let s = (v as? NSNumber)?.doubleValue, s >= 0.25, s <= 4 { speed = Float(s); if let w = small { w.speed = speed; if w.on { if wantPlay { w.go() }; return } }; setRate(p, speed) }
         case "mute": muted = (v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false); applyVolume()
         case "volume":
             volume = max(0, min(300, (v as? NSNumber)?.doubleValue ?? 100)); applyVolume()
@@ -538,6 +612,8 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     var brightness: CGFloat = 1
 
     private func applyVolume() {
+        if let s = small { s.av.isMuted = muted; s.av.volume = Float(max(0, min(100, volume)) / 100) }
+        if smallOn { player?.audio?.volume = 0; return }
         player?.audio?.volume = muted ? 0 : Int32(max(0, min(200, volume)))
     }
 
@@ -584,12 +660,14 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
             }
         }
         // VLC did not do what it was told (it was just loading, say): once more, a few times at most.
-        if seen && healed < 3 && Date().timeIntervalSince(toldAt) > 2 && UIApplication.shared.applicationState == .active {
+        if let s = small, s.on { // the window has a pause button of its own
+            if Date().timeIntervalSince(toldAt) > 1 && !seeking && (s.av.timeControlStatus == .paused) == wantPlay { pauseSeq += 1; wantPlay.toggle(); toldAt = Date() }
+        } else if seen && healed < 3 && Date().timeIntervalSince(toldAt) > 2 && UIApplication.shared.applicationState == .active {
             if wantPlay && p.state == .paused { healed += 1; toldAt = Date(); ev("stood by itself, goes on"); p.play() }
             else if !wantPlay && p.isPlaying { healed += 1; toldAt = Date(); ev("went on by itself, paused"); p.pause() }
         }
         // A jump is over when the player tells its new place (standing still it tells none).
-        if seeking, let c = clocks[ObjectIdentifier(p)], c.live || Date().timeIntervalSince(c.stamp) > (wantPlay ? 10 : 1.5) { seeking = false }
+        if !smallOn, seeking, let c = clocks[ObjectIdentifier(p)], c.live || Date().timeIntervalSince(c.stamp) > (wantPlay ? 10 : 1.5) { seeking = false }
         applyTracks()
         tell()
         updateNowPlaying(pos, dur)
@@ -612,7 +690,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let dur = Double(p.media?.length.intValue ?? 0) / 1000
         let size = p.videoSize
         let at = Int(Date().timeIntervalSince1970 * 1000)
-        let info = "\(note) · VLC in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
+        let info = "\(note) · \(smallOn ? "iOS player" : "VLC") in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(seeking ? "true" : "false"),buffered:\(pos + 10),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
@@ -662,6 +740,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     /// Every player goes; the place on the screen stays.
     private func clear() {
         timer?.invalidate(); timer = nil
+        if small != nil { smallDrop(); smallTold(false, "") }
         nextDrop()
         leave()
         if let p = player { player = nil; close(p, surface) }

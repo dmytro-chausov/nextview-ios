@@ -42,6 +42,21 @@ enum Shims {
     document.documentElement.appendChild(s)}catch(e){}};
     if(document.documentElement&&document.readyState!=='loading')css();else document.addEventListener('DOMContentLoaded',css)})();
     if(!on)return;
+    // Picture in picture: for the app's film the app opens the small window; a film the page plays itself uses the iPhone's own way.
+    try{(function(){var V=HTMLVideoElement.prototype,old=V.requestPictureInPicture,mine=null,wait=null;
+    var ev=function(v,n){try{v.dispatchEvent(new Event(n,{bubbles:true}))}catch(e){}};
+    window.__nvPip=function(open,bad){var w=wait,v=mine;
+      if(open){if(w){wait=null;mine=w.v;w.ok({width:0,height:0})}if(mine)ev(mine,'enterpictureinpicture')}
+      else{mine=null;if(w){wait=null;w.no(new Error('picture in picture'))}if(v)ev(v,'leavepictureinpicture')}};
+    V.requestPictureInPicture=function(){var v=this;
+      if(live)return new Promise(function(ok,no){if(wait)wait.no(new Error('again'));wait={v:v,ok:ok,no:no};P('pip',true)});
+      if(old)return old.call(v);
+      if(v.webkitSetPresentationMode&&v.webkitSupportsPresentationMode&&v.webkitSupportsPresentationMode('picture-in-picture')){v.webkitSetPresentationMode('picture-in-picture');return Promise.resolve({})}
+      return Promise.reject(new Error('picture in picture'))};
+    Object.defineProperty(document,'pictureInPictureEnabled',{configurable:true,get:function(){return true}});
+    var el=Object.getOwnPropertyDescriptor(Document.prototype,'pictureInPictureElement'),out=document.exitPictureInPicture;
+    Object.defineProperty(document,'pictureInPictureElement',{configurable:true,get:function(){return mine||(el&&el.get?el.get.call(document):null)}});
+    document.exitPictureInPicture=function(){if(mine){P('pip',false);return Promise.resolve()}return out?out.call(document):Promise.resolve()}})()}catch(e){}
     try{Element.prototype.requestFullscreen=undefined;Element.prototype.webkitRequestFullscreen=undefined;Element.prototype.webkitRequestFullScreen=undefined;
     HTMLVideoElement.prototype.webkitEnterFullscreen=undefined;HTMLVideoElement.prototype.webkitEnterFullScreen=undefined}catch(e){}
     var full=false,look=function(){var f=!!document.querySelector('.vr-fakefs,.vr-party-fakefs');if(f!==full){full=f;try{A.full(f)}catch(e){}}};
