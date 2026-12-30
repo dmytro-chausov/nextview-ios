@@ -10,7 +10,6 @@ final class Film: NSObject {
     var js: (String) -> Void = { _ in }
     /// Called when the picture should be (re)placed or hidden, brightness changed, etc.
     var onLook: () -> Void = {}
-    var onTitle: (String) -> Void = { _ in }
     var webWidth: () -> CGFloat = { 0 }
     var hostBounds: () -> CGRect = { .zero }
     var userAgent = ""

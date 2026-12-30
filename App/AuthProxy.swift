@@ -22,9 +22,7 @@ final class AuthProxy: NSObject {
     private(set) var port: UInt16 = 0
     fileprivate struct Entry { let url: URL, size: FilmSize?, aid: Int, root: String, budget: Int, until: Double, owner: String }
     private var map: [String: Entry] = [:]
-    private var starts: [String: [Double]] = [:] // the seconds where the pieces of the picture begin, by the id of the film's list
     private var ladders: [String: Ladder] = [:]
-    private var loaded: [String: Double] = [:]      // the second up to which the picture has come, by the film's list
     private let meter = NSLock()
     private var speeds: [(at: Date, kbps: Double)] = []
     private var counter = 0
@@ -76,7 +74,7 @@ final class AuthProxy: NSObject {
             self.owners.remove(o); self.heard.remove(o)
             self.lines.removeValue(forKey: o)?.session.invalidateAndCancel()
             self.map = self.map.filter { $0.value.owner != o }
-            self.starts[o] = nil; self.ladders[o] = nil; self.loaded[o] = nil
+            self.ladders[o] = nil
             for j in self.jobs.values where j.entry.owner == o { j.cancel() }
         }
     }
@@ -128,8 +126,6 @@ final class AuthProxy: NSObject {
         _ = sem.wait(timeout: .now() + 2)
     }
 
-    func reset() { q.sync { map.removeAll(); starts.removeAll() } }
-
     /// The address the player should use for `url` (the url itself when the proxy is not running).
     /// `aid`: which sound track of a list with several (1 = the first, 0 = as it is); `root`: the film's list this one belongs to.
     func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, root: String? = nil, budget: Int = 0, until: Double = 0, owner: String? = nil) -> URL {
@@ -145,20 +141,11 @@ final class AuthProxy: NSObject {
         }
     }
 
-    /// Where the pieces of the picture begin (the player starts a list only at the beginning of a piece); empty = not known.
-    func pieces(of wrapped: URL) -> [Double] {
-        let c = wrapped.pathComponents
-        guard wrapped.host == "127.0.0.1", c.count > 2, c[1] == "u" else { return [] }
-        return q.sync { starts[c[2]] ?? [] }
-    }
 
     private func root(_ u: URL) -> String { let c = u.pathComponents; return u.host == "127.0.0.1" && c.count > 2 && c[1] == "u" ? c[2] : "" }
 
     /// The sizes the film's list offered and the one that was left in it.
     func ladder(of wrapped: URL) -> Ladder? { let r = root(wrapped); return q.sync { ladders[r] } }
-
-    /// Seconds of picture that have come from the server, or nil: not known.
-    func have(of wrapped: URL) -> Double? { let r = root(wrapped); return q.sync { loaded[r] } }
 
     /// Is something of this film on its way right now, with bytes in the last seconds?
     func moving() -> Bool { q.sync { jobs.values.contains { $0.entry.until > 0 && $0.fresh() } } }
@@ -175,11 +162,6 @@ final class AuthProxy: NSObject {
     fileprivate func measured(_ kbps: Double) {
         meter.lock(); speeds.append((Date(), kbps)); if speeds.count > 12 { speeds.removeFirst() }; meter.unlock()
     }
-
-    fileprivate func came(_ root: String, _ until: Double) { q.async { self.loaded[root] = until } }
-
-    /// The film was moved: what had come before says nothing any more.
-    func moved(_ wrapped: URL) { let r = root(wrapped); q.async { self.loaded[r] = nil } }
 
     func forgetSpeed() { meter.lock(); speeds.removeAll(); meter.unlock() }
 
@@ -262,7 +244,6 @@ final class AuthProxy: NSObject {
                 at += Double(line.dropFirst(8).prefix { $0.isNumber || $0 == "." }) ?? 0
             }
             ends = Array(l.dropFirst()) + [at]
-            q.sync { starts[root] = l }
         }
         func conv(_ s: String, _ root: String, _ until: Double = 0) -> String {
             let t = s.replacingOccurrences(of: "&amp;", with: "&")
@@ -513,7 +494,6 @@ final class AuthProxy: NSObject {
                 end(); return
             }
             if entry.until > 0 && (status == 200 || status == 206) {
-                proxy.came(entry.root, entry.until)
                 let (n, f, h) = locked { (bytes, first, wasHeld) }
                 // From the first byte on; half of the wait for it belongs to the way there.
                 if let f = f, n > 100_000, !h { proxy.measured(Double(n) * 8 / 1000 / max(0.1, Date().timeIntervalSince(f) + min(0.3, f.timeIntervalSince(asked) / 2))) }

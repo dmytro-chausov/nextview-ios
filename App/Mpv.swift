@@ -78,7 +78,8 @@ final class Mpv {
     private var _speed = 1.0, _duration = 0.0, _cached = 0.0
     private var w = 0.0, ht = 0.0
     private var _state = State.opening
-    private var shownBase = 0, frame = 0, lost = 0
+    private var shown = 0, lost = 0, seen = true           // pictures; seen: a picture is asked for at all
+    private var asked = Date.distantPast                   // (only the thread of mpv) when the lost ones were read last
     private var closed = false
 
     private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
@@ -112,8 +113,8 @@ final class Mpv {
         let r = mpv_initialize(m)
         if r < 0 { MpvLog.shared.add("start failed: \(String(cString: mpv_error_string(r)))"); _state = .error }
         for (n, f) in [("time-pos", MPV_FORMAT_DOUBLE), ("duration", MPV_FORMAT_DOUBLE), ("demuxer-cache-time", MPV_FORMAT_DOUBLE), ("speed", MPV_FORMAT_DOUBLE),
-                       ("dwidth", MPV_FORMAT_DOUBLE), ("dheight", MPV_FORMAT_DOUBLE), ("estimated-frame-number", MPV_FORMAT_DOUBLE), ("frame-drop-count", MPV_FORMAT_DOUBLE),
-                       ("decoder-frame-drop-count", MPV_FORMAT_DOUBLE), ("pause", MPV_FORMAT_FLAG), ("paused-for-cache", MPV_FORMAT_FLAG), ("core-idle", MPV_FORMAT_FLAG)] {
+                       ("dwidth", MPV_FORMAT_DOUBLE), ("dheight", MPV_FORMAT_DOUBLE),
+                       ("pause", MPV_FORMAT_FLAG), ("paused-for-cache", MPV_FORMAT_FLAG), ("core-idle", MPV_FORMAT_FLAG)] {
             mpv_observe_property(m, 0, n, f)
         }
         mpv_hook_add(m, 1, "on_preloaded", 0)
@@ -142,7 +143,7 @@ final class Mpv {
     func sound(_ aid: Int) { put("aid", aid > 0 ? String(aid) : "auto") }
     func subtitles(_ sid: Int) { put("sid", sid > 0 ? String(sid) : "no") }
     /// Without a picture (the app is not seen: iOS lets nobody draw then) or with it again.
-    func picture(_ on: Bool) { put("vid", on ? "auto" : "no") }
+    func picture(_ on: Bool) { locked { seen = on }; put("vid", on ? "auto" : "no") }
     func seek(_ t: Double) {
         locked { at = t; stamp = Date(); moved = Date(); target = t; sent = Date() }
         order(["seek", String(format: "%.3f", max(0, t)), "absolute+exact"])
@@ -173,7 +174,7 @@ final class Mpv {
     var loadedTo: Double { locked { max(_cached, at) } }
     var size: CGSize { locked { CGSize(width: w, height: ht) } }
     var state: State { locked { _state == .opening && _ready ? (_paused ? .paused : waitsForData ? .buffering : .playing) : _state } }
-    var frames: (shown: Int, lost: Int) { locked { (shownBase, lost) } }
+    var frames: (shown: Int, lost: Int) { locked { (shown, lost) } }
     /// For how many seconds it has not gone on although it should.
     var stands: Double { locked { _paused || target != nil || !_ready ? 0 : Date().timeIntervalSince(moved) } }
 
@@ -228,7 +229,7 @@ final class Mpv {
                     MpvLog.shared.add(String(cString: l.prefix) + ": " + String(cString: l.text).trimmingCharacters(in: .whitespacesAndNewlines))
                 }
             case MPV_EVENT_PROPERTY_CHANGE:
-                if let d = e.pointee.data { told(d.assumingMemoryBound(to: mpv_event_property.self).pointee) }
+                if let d = e.pointee.data { told(m, d.assumingMemoryBound(to: mpv_event_property.self).pointee) }
             default: break
             }
         }
@@ -252,7 +253,7 @@ final class Mpv {
         }
     }
 
-    private func told(_ p: mpv_event_property) {
+    private func told(_ m: OpaquePointer, _ p: mpv_event_property) {
         let n = String(cString: p.name)
         guard let d = p.data else { return }
         if p.format == MPV_FORMAT_FLAG {
@@ -267,26 +268,29 @@ final class Mpv {
             return
         }
         guard p.format == MPV_FORMAT_DOUBLE else { return }
+        // mpv does not tell by itself how many pictures were lost: it is asked once a second.
+        var gone: Int?
+        if n == "time-pos" && Date().timeIntervalSince(asked) > 1 {
+            asked = Date()
+            gone = Int((number(m, "frame-drop-count") ?? 0) + (number(m, "decoder-frame-drop-count") ?? 0))
+        }
         let v = d.assumingMemoryBound(to: Double.self).pointee
         locked {
             switch n {
             case "time-pos":
+                if let g = gone { lost = max(lost, g) }
                 if target != nil {
                     // It plays on although the jump was not confirmed: then it is where it says.
                     if !_ready || Date().timeIntervalSince(sent) < 8 { return }
                     target = nil
                 }
-                if abs(v - at) > 0.001 { moved = Date() }
+                // The second is told anew with every picture.
+                if abs(v - at) > 0.001 { moved = Date(); if seen { shown += 1 } }
                 at = v; stamp = Date()
             case "duration": _duration = v
             case "demuxer-cache-time": _cached = v
             case "dwidth": w = v
             case "dheight": ht = v
-            case "frame-drop-count", "decoder-frame-drop-count": lost = max(lost, Int(v))
-            case "estimated-frame-number":
-                let k = Int(v) - frame
-                if k > 0 && k < 60 { shownBase += k }
-                frame = Int(v)
             default: break
             }
         }
@@ -299,6 +303,8 @@ final class MpvLog {
     private var lines: [String] = []
     private let lock = NSLock()
     func add(_ s: String) {
+        // Said for every list, means nothing.
+        for w in ["Disabling http_", "duplicated MOOV", "UDTA parsing failed"] where s.contains(w) { return }
         let t = s.replacingOccurrences(of: "https?://[^ '\"]+", with: "<address>", options: .regularExpression)
         lock.lock(); lines.append(String(t.prefix(160))); if lines.count > 40 { lines.removeFirst(20) }; lock.unlock()
     }
