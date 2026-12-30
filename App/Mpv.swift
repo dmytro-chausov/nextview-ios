@@ -79,6 +79,7 @@ final class Mpv {
     private var w = 0.0, ht = 0.0
     private var _state = State.opening
     private var shown = 0, lost = 0, seen = true           // pictures; seen: a picture is asked for at all
+    private var _facts = "", longest = 0.0                 // for the statistics; the longest wait for the next picture
     private var asked = Date.distantPast                   // (only the thread of mpv) when the lost ones were read last
     private var closed = false
 
@@ -93,7 +94,7 @@ final class Mpv {
         var o: [String: String] = [
             "config": "no", "load-scripts": "no", "idle": "yes", "osd-level": "0", "input-default-bindings": "no", "keep-open": "no",
             "profile": "fast",
-            "vo": "gpu-next", "gpu-api": "vulkan", "gpu-context": "moltenvk", "hwdec": "videotoolbox", "ao": "audiounit,avfoundation",
+            "vo": "gpu-next", "gpu-api": "vulkan", "gpu-context": "moltenvk", "hwdec": "videotoolbox,videotoolbox-copy", "hwdec-threads": "2", "ao": "audiounit,avfoundation",
             "target-colorspace-hint": "no", "video-rotate": "no",
             "hr-seek": "yes", "start": String(format: "%.3f", max(0, start)),
             "cache": "yes", "cache-secs": "60", "demuxer-max-bytes": "100MiB", "demuxer-max-back-bytes": "20MiB", "cache-pause-wait": "1.5",
@@ -175,6 +176,8 @@ final class Mpv {
     var size: CGSize { locked { CGSize(width: w, height: ht) } }
     var state: State { locked { _state == .opening && _ready ? (_paused ? .paused : waitsForData ? .buffering : .playing) : _state } }
     var frames: (shown: Int, lost: Int) { locked { (shown, lost) } }
+    /// How it plays, for the statistics; the longest gap between two pictures is counted anew after each look.
+    func facts() -> String { locked { defer { longest = 0 }; return _facts + String(format: ", longest gap %.0f ms", longest * 1000) } }
     /// For how many seconds it has not gone on although it should.
     var stands: Double { locked { _paused || target != nil || !_ready ? 0 : Date().timeIntervalSince(moved) } }
 
@@ -272,7 +275,13 @@ final class Mpv {
         var gone: Int?
         if n == "time-pos" && Date().timeIntervalSince(asked) > 1 {
             asked = Date()
-            gone = Int((number(m, "frame-drop-count") ?? 0) + (number(m, "decoder-frame-drop-count") ?? 0))
+            let a = Int(number(m, "decoder-frame-drop-count") ?? 0), b = Int(number(m, "frame-drop-count") ?? 0)
+            gone = a + b
+            let hw = text(m, "hwdec-current") ?? "?"
+            let t = "decoder \(hw == "no" ? "processor" : hw) \(text(m, "video-params/hw-pixelformat") ?? text(m, "video-params/pixelformat") ?? "") \(text(m, "video-params/gamma") ?? "")"
+                + ", lost \(a)+\(b), late \(Int(number(m, "vo-delayed-frame-count") ?? 0))"
+                + String(format: ", %.1f of %.1f fps, sound off by %.0f ms", number(m, "estimated-vf-fps") ?? 0, number(m, "container-fps") ?? 0, (number(m, "avsync") ?? 0) * 1000)
+            locked { _facts = t }
         }
         let v = d.assumingMemoryBound(to: Double.self).pointee
         locked {
@@ -285,7 +294,7 @@ final class Mpv {
                     target = nil
                 }
                 // The second is told anew with every picture.
-                if abs(v - at) > 0.001 { moved = Date(); if seen { shown += 1 } }
+                if abs(v - at) > 0.001 { if seen && !_paused && !waitsForData && shown > 0 { longest = max(longest, Date().timeIntervalSince(moved)) }; moved = Date(); if seen { shown += 1 } }
                 at = v; stamp = Date()
             case "duration": _duration = v
             case "demuxer-cache-time": _cached = v

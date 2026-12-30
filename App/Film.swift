@@ -41,7 +41,7 @@ final class Film: NSObject {
     private var speed: Float = 1
     private var asked = FilmSize(), pageAuto = false // the page's size (on Auto: the highest one) and whether it stands on Auto
     private var level: FilmSize?                     // on Auto: the size the app has taken for this connection
-    private var changedAt = Date(), downAt = Date.distantPast, reopened: [Date] = [], asleepAt: Date?, ticks = 0, tickedAt = Date(), slept = false, interrupted = false, resumeAfter = false
+    private var changedAt = Date(), downAt = Date.distantPast, reopened: [Date] = [], asleepAt: Date?, ticks = 0, facts = "", tickedAt = Date(), slept = false, interrupted = false, resumeAfter = false
     private var want = FilmSize(), cur = FilmSize() // the size asked by the page, the size that plays
     private var sizeWork: DispatchWorkItem?
     private var toldAt = Date() // the last word about pause / play, and how often it had to be said again
@@ -139,7 +139,7 @@ final class Film: NSObject {
         cur = want
         wantAid = aid; seen = false; seeking = false
         wantPlay = !paused
-        note = "opening"
+        note = "opening"; facts = ""
         opened = Date()
         MpvLog.shared.clear()
         noPictureAt = url.contains("/hls/") ? 45 : 20
@@ -652,6 +652,10 @@ final class Film: NSObject {
         ticks += 1
         tickedAt = Date()
         if ticks % 4 == 0 { autoStep(p, still) }
+        if ticks % 20 == 0 { // every five seconds
+            let i = ProcessInfo.processInfo
+            facts = p.facts() + ["", ", phone warm", ", phone hot", ", phone too hot"][min(3, max(0, i.thermalState.rawValue))] + (i.isLowPowerModeEnabled ? ", low power mode" : "")
+        }
         tell()
         updateNowPlaying(pos, dur)
     }
@@ -675,7 +679,7 @@ final class Film: NSObject {
         let waits = seeking || stands(p) > 0.7 // the page shows its wheel and holds its clock
         let have = p.loadedTo
         let net = AuthProxy.shared.speed().map { String(format: " · %.1f Mbit/s, %.0f s ahead", $0 / 1000, max(0, have - pos)) } ?? ""
-        let info = "\(note) · \(smallOn ? "iOS player" : "mpv") in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + net + AuthProxy.shared.status() + " · app \(appVersion)" + (MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
+        let info = "\(note) · \(smallOn ? "iOS player" : "mpv") in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty || smallOn ? "" : " · " + facts) + net + AuthProxy.shared.status() + " · app \(appVersion)" + (MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(waits ? "true" : "false"),buffered:\(max(pos, have)),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
