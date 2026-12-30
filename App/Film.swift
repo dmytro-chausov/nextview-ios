@@ -102,7 +102,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     /// For the self-test on the build machine: what VLC itself says.
     func debug() -> String {
         guard let p = player else { return "no player" }
-        let a = p.audioTrackNames?.map { "\($0)" }.joined(separator: ",") ?? ""
+        let a = p.audioTrackNames.map { "\($0)" }.joined(separator: ",")
         return "state=\(stateName(p)) playing=\(p.isPlaying) time=\(p.time.intValue)ms len=\(p.media?.length.intValue ?? 0)ms size=\(Int(p.videoSize.width))x\(Int(p.videoSize.height)) seen=\(seen) audio=[\(a)] log=\(VLCLog.shared.tail())"
     }
 
