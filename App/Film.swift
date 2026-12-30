@@ -49,9 +49,17 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     private var hideWork: DispatchWorkItem?
     private var note = "opening"
     private var remoteSet = false
+    var authFailed = false
 
     override init() {
         super.init()
+        AuthProxy.shared.onAuthFailed = { [weak self] code, u in
+            DispatchQueue.main.async {
+                guard let self = self, self.player != nil, !self.authFailed else { return }
+                self.authFailed = true
+                self.end(true, "the server answered \(code): no signed-in session for \(URL(string: u)?.lastPathComponent ?? "")")
+            }
+        }
         VLCLibrary.shared().loggers = [VLCLog.shared]
         view.backgroundColor = .black
         view.isHidden = true
@@ -101,7 +109,10 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         opened = Date()
         VLCLog.shared.clear()
         noPictureAt = url.contains("/hls/") ? 45 : 20
-        guard let u = URL(string: url) else { end(true, "bad address"); return }
+        guard let u0 = URL(string: url.replacingOccurrences(of: "&amp;", with: "&")) else { end(true, "bad address"); return }
+        // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
+        authFailed = false
+        let u = AuthProxy.shared.wrap(u0)
         let p = VLCMediaPlayer()
         p.delegate = self
         p.drawable = view

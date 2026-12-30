@@ -394,7 +394,21 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                 js("window.__nvDone&&window.__nvDone(\(id),{failed:true,reason:'\(under ? "refused" : "old-page")'})")
                 return
             }
-            film.play(o)
+            // The signed-in session of the page goes along (own server only), then the film starts.
+            let hs = Set([hostOf(server), extraHost].filter { !$0.isEmpty })
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] all in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    let mine = all.filter { c in
+                        let dom = (c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain).lowercased()
+                        return hs.contains { $0 == dom || $0.hasSuffix("." + dom) }
+                    }
+                    AuthProxy.shared.cookie = HTTPCookie.requestHeaderFields(with: mine)["Cookie"] ?? ""
+                    AuthProxy.shared.hosts = hs
+                    AuthProxy.shared.userAgent = self.film.userAgent
+                    self.film.play(o)
+                }
+            }
         case "command":
             guard let s = arg as? String, let dta = s.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: dta) as? [Any] else { return }
             if (c.first as? String) == "sysvol" { setSysVol((c.count > 1 ? (c[1] as? NSNumber)?.doubleValue : nil) ?? 100); return }
@@ -560,17 +574,21 @@ final class SelfTestVC: UIViewController {
         film.hostBounds = { CGRect(x: 0, y: 0, width: 300, height: 200) }
         film.js = { [weak self] s in self?.last = s }
         // As in the app: the film is started first, the page tells the place a little later; it starts at 20 s.
-        film.play(["url": url, "id": 1, "title": "selftest", "start": 20])
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "-nvcookie"), i + 1 < args.count { AuthProxy.shared.cookie = args[i + 1] }
+        AuthProxy.shared.hosts = ["127.0.0.1"]
+        AuthProxy.shared.onAuthFailed = { [weak self] code, u in print("NVSELFTEST auth \(code) \(u)"); self?.last = "__nvDone auth \(code)" }
+        film.play(["url": url, "id": 1, "title": "selftest", "start": args.contains("-nvstart") ? 20 : 0])
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.film.rect("{\"x\":0,\"y\":0,\"w\":300,\"h\":200,\"iw\":300}")
         }
         var n = 0
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
+        Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] t in
             guard let self = self else { return }
             n += 1
-            print("NVSELFTEST t=\(n * 5)s \(self.film.debug())")
+            print("NVSELFTEST t=\(n * 4)s \(self.film.debug())")
             if self.last.contains("__nvDone") { print("NVSELFTEST done: \(self.last)") }
-            if n >= 7 { print("NVSELFTEST end"); fflush(stdout); exit(0) }
+            if n >= 5 { print("NVSELFTEST end"); fflush(stdout); exit(0) }
             fflush(stdout)
         }
     }

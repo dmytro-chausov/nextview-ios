@@ -1,0 +1,194 @@
+import Foundation
+import Network
+
+/// A tiny web server inside the app (127.0.0.1) that hands the player the film of OUR OWN server with the person's session:
+/// the player asks here, this adds the Cookie of the signed-in page and fetches from the server. Playlists (.m3u8) are
+/// rewritten so that the pieces come through here too. Other hosts (a CDN, say) get no cookie and are not touched.
+/// The first answer 401/403 is passed on at once and reported (no endless retries against the server's protection).
+final class AuthProxy: NSObject {
+    static let shared = AuthProxy()
+
+    var cookie = ""                    // the Cookie header of the signed-in page
+    var hosts = Set<String>()          // hosts that get the cookie (the person's own server)
+    var userAgent = ""
+    var onAuthFailed: (Int, String) -> Void = { _, _ in }
+
+    private let q = DispatchQueue(label: "nv.proxy")
+    private var listener: NWListener?
+    private(set) var port: UInt16 = 0
+    private var map: [String: URL] = [:]
+    private var counter = 0
+    private var jobs: [ObjectIdentifier: Job] = [:]
+    private lazy var session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.timeoutIntervalForRequest = 30
+        c.waitsForConnectivity = false
+        return URLSession(configuration: c, delegate: nil, delegateQueue: nil)
+    }()
+
+    func start() {
+        if listener != nil { return }
+        guard let l = try? NWListener(using: .tcp, on: .any) else { return }
+        let sem = DispatchSemaphore(value: 0)
+        l.stateUpdateHandler = { [weak self, weak l] st in
+            if case .ready = st, let p = l?.port?.rawValue { self?.port = p; sem.signal() }
+            if case .failed = st { sem.signal() }
+        }
+        l.newConnectionHandler = { [weak self] c in self?.accept(c) }
+        l.start(queue: q)
+        _ = sem.wait(timeout: .now() + 2)
+        listener = l
+    }
+
+    func reset() { q.sync { map.removeAll(); counter = 0 } }
+
+    /// The address the player should use for `url` (the url itself when it is not ours or the proxy is not running).
+    func wrap(_ url: URL) -> URL {
+        start()
+        guard port != 0, let h = url.host?.lowercased(), hosts.contains(h), ["http", "https"].contains(url.scheme ?? "") else { return url }
+        return q.sync {
+            counter += 1
+            let id = String(counter)
+            map[id] = url
+            let name = url.lastPathComponent.isEmpty ? "x" : url.lastPathComponent
+            return URL(string: "http://127.0.0.1:\(port)/u/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "x")") ?? url
+        }
+    }
+
+    // MARK: connections
+
+    private func accept(_ c: NWConnection) {
+        c.start(queue: q)
+        var buf = Data()
+        func more() {
+            c.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, done, err in
+                guard let self = self else { c.cancel(); return }
+                if let d = data { buf.append(d) }
+                if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
+                    self.request(c, head: String(data: buf.subdata(in: 0..<r.lowerBound), encoding: .utf8) ?? "")
+                } else if done || err != nil || buf.count > 65536 {
+                    c.cancel()
+                } else { more() }
+            }
+        }
+        more()
+    }
+
+    private func request(_ c: NWConnection, head: String) {
+        let lines = head.components(separatedBy: "\r\n")
+        let parts = (lines.first ?? "").split(separator: " ")
+        guard parts.count >= 2, parts[0] == "GET" || parts[0] == "HEAD" else { fail(c, 405); return }
+        let comps = parts[1].split(separator: "/", omittingEmptySubsequences: true)
+        guard comps.count >= 2, comps[0] == "u", let url = map[String(comps[1])] else { fail(c, 404); return }
+        var range: String?
+        for l in lines.dropFirst() where l.lowercased().hasPrefix("range:") { range = l.dropFirst(6).trimmingCharacters(in: .whitespaces) }
+        var req = URLRequest(url: url)
+        req.httpMethod = String(parts[0])
+        req.httpShouldHandleCookies = false
+        if let h = url.host?.lowercased(), hosts.contains(h), !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+        if let r = range { req.setValue(r, forHTTPHeaderField: "Range") }
+        let job = Job(proxy: self, conn: c, url: url, head: parts[0] == "HEAD")
+        jobs[ObjectIdentifier(job)] = job
+        job.start(session: session, request: req)
+        c.stateUpdateHandler = { [weak job] st in
+            switch st { case .failed, .cancelled: job?.cancel(); default: break }
+        }
+    }
+
+    fileprivate func finished(_ j: Job) { q.async { self.jobs[ObjectIdentifier(j)] = nil } }
+
+    private func fail(_ c: NWConnection, _ code: Int) {
+        c.send(content: Data("HTTP/1.1 \(code) x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
+    }
+
+    /// Playlist: every address of our own host goes through here, the others stay as they are.
+    fileprivate func rewrite(_ body: Data, base: URL) -> Data {
+        guard let text = String(data: body, encoding: .utf8) else { return body }
+        func conv(_ s: String) -> String {
+            let t = s.replacingOccurrences(of: "&amp;", with: "&")
+            guard let u = URL(string: t, relativeTo: base)?.absoluteURL else { return s }
+            return wrap(u).absoluteString
+        }
+        var out: [String] = []
+        let uriRe = try? NSRegularExpression(pattern: "URI=\"([^\"]*)\"")
+        for raw in text.components(separatedBy: "\n") {
+            let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+            if line.isEmpty { out.append(line); continue }
+            if line.hasPrefix("#") {
+                var l = line
+                if let re = uriRe {
+                    let ns = l as NSString
+                    for m in re.matches(in: l, range: NSRange(location: 0, length: ns.length)).reversed() {
+                        let orig = ns.substring(with: m.range(at: 1))
+                        l = (l as NSString).replacingCharacters(in: m.range(at: 1), with: conv(orig))
+                    }
+                }
+                out.append(l)
+            } else {
+                out.append(conv(line))
+            }
+        }
+        return Data(out.joined(separator: "\n").utf8)
+    }
+
+    // MARK: one request
+
+    fileprivate final class Job: NSObject, URLSessionDataDelegate {
+        let proxy: AuthProxy, conn: NWConnection, url: URL, headOnly: Bool
+        var task: URLSessionDataTask?
+        var isList = false, body = Data(), type = "", status = 200, closed = false
+        init(proxy: AuthProxy, conn: NWConnection, url: URL, head: Bool) { self.proxy = proxy; self.conn = conn; self.url = url; headOnly = head }
+
+        func start(session: URLSession, request: URLRequest) {
+            // A task with its own delegate: one object per request.
+            let s = URLSession(configuration: session.configuration, delegate: self, delegateQueue: nil)
+            task = s.dataTask(with: request)
+            task?.resume()
+            s.finishTasksAndInvalidate()
+        }
+
+        func cancel() { closed = true; task?.cancel() }
+
+        func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard let h = response as? HTTPURLResponse else { completionHandler(.cancel); return }
+            status = h.statusCode
+            type = h.value(forHTTPHeaderField: "Content-Type") ?? ""
+            if status == 401 || status == 403 { proxy.onAuthFailed(status, url.absoluteString) }
+            isList = type.lowercased().contains("mpegurl") || url.path.lowercased().hasSuffix(".m3u8")
+            if !isList {
+                var head = "HTTP/1.1 \(status) x\r\nConnection: close\r\n"
+                for k in ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"] {
+                    if let v = h.value(forHTTPHeaderField: k) { head += "\(k): \(v)\r\n" }
+                }
+                head += "\r\n"
+                conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+                if headOnly { completionHandler(.cancel); end(); return }
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            if closed { return }
+            if isList { body.append(data) } else { conn.send(content: data, completion: .contentProcessed { [weak self] e in if e != nil { self?.cancel() } }) }
+        }
+
+        func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if isList && !closed {
+                let out = status == 200 ? proxy.rewrite(body, base: url) : body
+                let head = "HTTP/1.1 \(status) x\r\nContent-Type: \(type.isEmpty ? "application/vnd.apple.mpegurl" : type)\r\nContent-Length: \(out.count)\r\nConnection: close\r\n\r\n"
+                conn.send(content: Data(head.utf8) + out, completion: .contentProcessed { _ in })
+            } else if !isList && !headOnly && error != nil && status == 200 && !closed {
+                // upstream broke in the middle: close, the player asks again
+            }
+            end()
+        }
+
+        private func end() {
+            conn.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [conn] _ in conn.cancel() })
+            proxy.finished(self)
+        }
+    }
+}

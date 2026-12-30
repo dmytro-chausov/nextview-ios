@@ -15,8 +15,10 @@ jobs:
             -c:v libx265 -preset ultrafast -b:v 3M -tag:v hvc1 -c:a ac3 -b:a 384k -ac 6 -pix_fmt yuv420p -f matroska test.mkv
           ffprobe -v error -show_entries stream=codec_name,channels,width,height -of csv=p=0 test.mkv
           ls -la test.mkv
-          pip3 install --break-system-packages rangehttpserver 2>&1 | tail -1
-          (python3 -m RangeHTTPServer 8099 >/tmp/http.log 2>&1 &)
+          ffmpeg -loglevel error -i test.mkv -c copy -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename 'seg%d.ts' master.m3u8
+          ls | head
+          cd ..
+          (python3 tools/mockserver.py 8099 "$PWD/media" >/tmp/http.log 2>&1 &)
       - name: Build for simulator
         run: |
           brew install xcodegen
@@ -31,5 +33,8 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app"
-          perl -e "alarm 150; exec @ARGV" xcrun simctl launch --console-pty "$UDID" app.nextview.ios -nvselftest "http://127.0.0.1:8099/test.mkv" || true
-          echo "--- http log"; tail -5 /tmp/http.log
+          run() { echo "=== $1"; perl -e 'alarm 100; exec @ARGV' xcrun simctl launch --console-pty "$UDID" app.nextview.ios -nvselftest "$2" $3 $4 $5 $6 || true; }
+          run "MKV with the session cookie, start at 20 s" "http://127.0.0.1:8099/test.mkv" -nvcookie "nvsession=ok" -nvstart
+          run "HLS (playlist + pieces) with the cookie" "http://127.0.0.1:8099/master.m3u8" -nvcookie "nvsession=ok"
+          run "MKV WITHOUT the session (must fail fast, not retry)" "http://127.0.0.1:8099/test.mkv"
+          echo "--- server log (requests, cookie seen)"; sort /tmp/http.log | uniq -c | sort -rn | head -15
