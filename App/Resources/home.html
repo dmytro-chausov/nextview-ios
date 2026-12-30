@@ -94,6 +94,8 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 .field.focus { border-color: rgba(167,139,250,.6); background: rgba(0,0,0,.4); }
 .field svg.lead { width: 19px; height: 19px; margin-right: 9px; flex: none; fill: var(--faint); }
 .field input { flex: 1; min-width: 0; height: 50px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 15.5px; }
+.field .pre { flex: none; color: var(--faint); font-size: 15.5px; }
+.field .pre[hidden] { display: none; }
 .field input::placeholder { color: var(--faint); }
 .btn { flex: none; height: 42px; margin: 4px; padding: 0 16px; border: 0; border-radius: 14px; font: inherit; font-size: 14.5px; font-weight: 650; color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
 	background: linear-gradient(135deg, #8b5cf6, #6d28d9); box-shadow: 0 6px 16px -6px rgba(124,58,237,.9); transition: transform .12s, opacity .15s; }
@@ -150,7 +152,7 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 <div class="grain"></div>
 <main>
 	<div class="head">
-		<div class="logo"><svg viewBox="0 0 108 108"><defs><linearGradient id="lgbg" x1="0.09" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#9F7AEA"/><stop offset=".55" stop-color="#6D28D9"/><stop offset="1" stop-color="#2E1065"/></linearGradient></defs><rect width="108" height="108" fill="url(#lgbg)"/><path d="M-10,92 C20,60 60,70 118,30 L118,118 L-10,118z" fill="#fff" fill-opacity=".13"/><path d="M54,28 A26,26 0 1 0 80,54" stroke="#DDD6FE" stroke-width="4.5" stroke-linecap="round" fill="none"/><path d="M64,29.5 A26,26 0 0 1 78.5,44" stroke="#DDD6FE" stroke-opacity=".5" stroke-width="4.5" stroke-linecap="round" fill="none"/><path d="M46.5,41.5 L46.5,66.5 Q46.5,69 48.7,67.7 L68.5,55.2 Q70.5,54 68.5,52.8 L48.7,40.3 Q46.5,39 46.5,41.5z" fill="#fff"/></svg></div>
+		<div class="logo"><svg viewBox="0 0 100 100"><defs><linearGradient id="lgbg" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#7c4df0"/><stop offset="1" stop-color="#4a1fa8"/></linearGradient></defs><rect width="100" height="100" fill="url(#lgbg)"/><path d="M37.5 32.5 67.5 50 37.5 67.5z" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/></svg></div>
 		<div class="who"><div class="brand"><span>NextView</span></div><div class="hello" id="hello"></div></div>
 		<button type="button" class="quit" id="quit"><svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
 	</div>
@@ -165,7 +167,7 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 		<form class="glass" id="srvForm" hidden>
 			<div class="field">
 				<svg class="lead" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
-				<input id="srv" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="cloud.example.com">
+				<span class="pre" id="pre">https://</span><input id="srv" type="text" inputmode="url" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="cloud.example.com">
 				<button class="btn round" type="submit" aria-label="Go"><svg viewBox="0 0 24 24"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg></button>
 			</div>
 			<div class="hint" data-t="srvHint"></div>
@@ -275,7 +277,7 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 		$('change').hidden = !D.server
 		$('change').textContent = editing ? (lang === 'en' ? 'Cancel' : lang === 'uk' ? 'Скасувати' : 'Отмена') : t('change')
 		$('host').textContent = hostOf(D.server)
-		if (!has) $('srv').value = D.server ? D.server.replace(/^https:\/\//i, '') : ''
+		if (!has) $('srv').value = D.server ? D.server.replace(/^https:\/\//i, '') : ''; pre()
 		$('drop').hidden = !(D.server && editing)
 		unsure()
 	}
@@ -289,15 +291,22 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 			return
 		}
 		try { A.signOut() } catch (e) { /* older app */ }
-		D.server = ''; editing = true; drawLib(); $('srv').value = ''
+		D.server = ''; editing = true; drawLib()
 	}
 	$('quit').setAttribute('aria-label', t('quit'))
 	$('quit').onclick = function () { try { A.quit() } catch (e) { /* older app */ } }
 	$('hero').onclick = function () { A.library(D.server) }
 	$('change').onclick = function () { editing = !editing; drawLib(); if (editing) setTimeout(function () { $('srv').focus(); $('srv').select() }, 50) }
+	// "https://" stands before the field: only the domain is typed. A whole address pasted loses its own "https://".
+	function pre() { $('pre').hidden = /^http:\/\//i.test($('srv').value) }
+	$('srv').addEventListener('input', function () {
+		var v = $('srv').value, n = v.replace(/^\s*(?:https:\/\/)+/i, '')
+		if (n !== v) $('srv').value = n
+		pre()
+	})
 	$('srvForm').onsubmit = function (e) {
 		e.preventDefault()
-		var v = $('srv').value.trim()
+		var v = $('srv').value.replace(/\s+/g, '').replace(/^(?:https:\/\/)+/i, '')
 		$('srvErr').classList.remove('on')
 		if (!v || !A.library(v)) { void $('srvErr').offsetWidth; $('srvErr').classList.add('on') }
 	}
