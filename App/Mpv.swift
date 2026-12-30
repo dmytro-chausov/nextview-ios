@@ -97,7 +97,7 @@ final class Mpv {
             "vo": "gpu-next", "gpu-api": "vulkan", "gpu-context": "moltenvk", "hwdec": "videotoolbox,videotoolbox-copy", "hwdec-threads": "2", "ao": "audiounit,avfoundation",
             "target-colorspace-hint": "no", "video-rotate": "no",
             "hr-seek": "yes", "start": String(format: "%.3f", max(0, start)),
-            "cache": "yes", "cache-secs": "60", "demuxer-max-bytes": "100MiB", "demuxer-max-back-bytes": "20MiB", "cache-pause-wait": "1.5",
+            "cache": "yes", "cache-secs": "240", "demuxer-max-bytes": "250MiB", "demuxer-max-back-bytes": "20MiB", "cache-pause-wait": "1.5",
             "network-timeout": "60", "volume-max": "300",
             "demuxer-lavf-o": "allowed_extensions=ALL,extension_picky=0",
             "aid": aid > 0 ? String(aid) : "auto", "sid": sid > 0 ? String(sid) : "no", "sub-auto": "no",
