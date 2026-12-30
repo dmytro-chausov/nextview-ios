@@ -1,0 +1,34 @@
+name: TestFlight
+# Подписанная сборка для TestFlight. Запускается только вручную. Сборка без подписи для AltStore: ios.yml.
+# Репозиторий открытый: подписанный файл, ключ и журналы подписи никуда не выкладываются.
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: testflight
+jobs:
+  testflight:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      BUNDLE: app.nextview.ios
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer # Apple принимает только Xcode 26 и новее
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build
+        run: |
+          brew install xcodegen
+          xcodegen
+          pod install
+          xcodebuild -quiet -workspace NextView.xcworkspace -scheme NextView -configuration Release -destination generic/platform=iOS \
+            -derivedDataPath "$RUNNER_TEMP/xcode" -archivePath "$RUNNER_TEMP/NextView.xcarchive" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}.${{ github.run_attempt }}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
+          test -d "$RUNNER_TEMP/NextView.xcarchive/Products/Applications/NextView.app"
+      - name: Sign and send
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: bash tools/testflight.sh
