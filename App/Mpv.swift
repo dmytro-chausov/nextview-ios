@@ -60,13 +60,14 @@ final class MpvView: UIView {
 
 /// One film in mpv. The main thread never waits for mpv: orders go out without waiting, what mpv says is read by a thread of
 /// its own and kept here.
-final class Mpv {
-    enum State: String { case opening, buffering, playing, paused, ended, error, closed }
+final class Mpv: Engine {
+    typealias State = PlayState
+    let name = "mpv"
 
     let url: URL
     let view: MpvView
     /// On the main thread: its state changed (ended, error).
-    var onState: (Mpv) -> Void = { _ in }
+    var onState: (Engine) -> Void = { _ in }
 
     private var h: OpaquePointer?
     private let lock = NSLock()
@@ -154,7 +155,8 @@ final class Mpv {
         locked { seen = false }
         let s = DispatchSemaphore(value: 0)
         locked { hidden = s }
-        var c: [UnsafePointer<CChar>?] = ["set", "vid", "no"].map { UnsafePointer(strdup($0)) } + [nil]
+        let words: [String] = ["set", "vid", "no"]
+        var c: [UnsafePointer<CChar>?] = words.map { UnsafePointer(strdup($0)) } + [nil]
         mpv_command_async(m, 7, &c)
         c.forEach { if let p = $0 { free(UnsafeMutablePointer(mutating: p)) } }
         let ok = s.wait(timeout: .now() + 1.5) == .success

@@ -85,6 +85,14 @@ enum Sound {
         lock.lock(); holdUntil = max(holdUntil, Date().addingTimeInterval(seconds)); lock.unlock()
     }
 
+    /// iOS' own player begins a film: unlike mpv it does not ask for the sound itself.
+    static func film() {
+        keep(4) // (an mpv that is just going must not switch it off)
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .moviePlayback, policy: .default, options: [])
+        try? s.setActive(true)
+    }
+
     /// The page: a talk with others is open / the microphone is on. nil = as it was.
     static func room(voice v: Bool? = nil, mic m: Bool? = nil) {
         lock.lock()

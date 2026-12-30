@@ -7,7 +7,8 @@ import Network
 /// iOS checks their certificates, mpv would not.
 /// The first answer 401/403 is passed on at once and reported (no endless retries against the server's protection).
 /// The size of the picture picked on the page: height and kbit/s (0 = the player chooses, not above `top`).
-struct FilmSize: Equatable { var h = 0, kbps = 0, top = 0 }
+/// `any`: every size up to that one stays in the list, iOS' own player changes between them by itself.
+struct FilmSize: Equatable { var h = 0, kbps = 0, top = 0, any = false }
 
 final class AuthProxy: NSObject {
     static let shared = AuthProxy()
@@ -301,6 +302,17 @@ final class AuthProxy: NSObject {
         let lines = text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
         let found = variants(lines)
         guard found.count > 1 else { return text }
+        if z.any {
+            let top = z.h > 0 ? z.h : z.top
+            let low = top > 0 ? found.filter { $0.h <= top + 8 } : found
+            let may = (low.isEmpty ? found : low).sorted { ($0.h, -$0.kbps) > ($1.h, -$1.kbps) }
+            // It begins with the first one of the list: the best one the connection carried a moment ago.
+            let first = budget > 0 ? (may.first { $0.kbps <= budget } ?? may.min { $0.kbps < $1.kbps }) : may.first
+            let order = may.filter { $0.inf == first?.inf } + may.filter { $0.inf != first?.inf }
+            let theirs = Set(found.flatMap { [$0.inf, $0.uri] })
+            let rest = lines.enumerated().filter { !theirs.contains($0.offset) }.map { $0.element }
+            return (rest.filter { !$0.isEmpty } + order.flatMap { [lines[$0.inf], lines[$0.uri]] }).joined(separator: "\n") + "\n"
+        }
         var keep = found
         if z.h > 0 && budget <= 0 {
             if let best = found.min(by: { a, b in

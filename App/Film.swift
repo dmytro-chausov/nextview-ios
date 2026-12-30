@@ -2,7 +2,7 @@ import UIKit
 import MediaPlayer
 import AVFoundation
 
-/// The player of the app: the film is drawn by mpv in a layer UNDER the transparent page, and the page's own player
+/// The player of the app: the film is drawn by iOS' own player or by mpv in a layer UNDER the transparent page, and the page's own player
 /// bar controls it (play / command / state), exactly as in the Android app (Film.java).
 final class Film: NSObject {
     let view = UIView()
@@ -14,12 +14,12 @@ final class Film: NSObject {
     var hostBounds: () -> CGRect = { .zero }
     var userAgent = ""
 
-    private var player: Mpv?
-    private var surface: MpvView? // the running player's own picture inside `view`
+    private var player: Engine?
+    private var surface: UIView? // the running player's own picture inside `view`
 
     /// Another size or sound track being brought in beside the film that plays.
     private final class Next {
-        let p: Mpv, surface: MpvView, url: String, aid: Int, size: FilmSize
+        let p: Engine, surface: UIView, url: String, aid: Int, size: FilmSize
         var target: Double            // the second it was asked to wait at
         var lead: Double
         let began = Date()
@@ -28,16 +28,19 @@ final class Film: NSObject {
         var look = Date()             // not measured before this moment
         var fixing = false
         var rounds = 0, misses = 0
-        init(p: Mpv, surface: MpvView, url: String, aid: Int, size: FilmSize, target: Double, lead: Double) {
+        init(p: Engine, surface: UIView, url: String, aid: Int, size: FilmSize, target: Double, lead: Double) {
             self.p = p; self.surface = surface; self.url = url; self.aid = aid; self.size = size; self.target = target; self.lead = lead
         }
     }
     private var next: Next?
-    private var small: Small? // the small window: loading, or playing the film instead of mpv
-    private var smallOn: Bool { small?.on ?? false }
+    private var refused = Set<String>() // lists that iOS' own player would not play: they go to mpv
+    private var steer = false           // on Auto: iOS' player could not keep up by itself, so the app picks the size
+    private var aheads: [Double] = []   // the seconds loaded ahead, once a second
+    private var outside = 0
+    private var windowOpen: Bool { (player as? Apple)?.windowOpen ?? false }
     private var nextTimer: Timer?
     private var nextBad = 0
-    private var leaving: (p: Mpv, surface: MpvView)?
+    private var leaving: (p: Engine, surface: UIView)?
     private var speed: Float = 1
     private var asked = FilmSize(), pageAuto = false // the page's size (on Auto: the highest one) and whether it stands on Auto
     private var level: FilmSize?                     // on Auto: the size the app has taken for this connection
@@ -98,8 +101,8 @@ final class Film: NSObject {
         title = (o["title"] as? String) ?? title
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         asked = FilmSize(h: max(0, (o["vsize"] as? NSNumber)?.intValue ?? 0), kbps: max(0, (o["vkbps"] as? NSNumber)?.intValue ?? 0), top: max(0, (o["vmax"] as? NSNumber)?.intValue ?? 0))
-        if url != curUrl { level = nil }
-        want = wish()
+        if url != curUrl { level = nil; steer = false }
+        want = wish(url)
         sizeWork?.cancel(); sizeWork = nil
         hideLater(false)
         nextDrop()
@@ -108,11 +111,10 @@ final class Film: NSObject {
             open(url, aid, start, paused)
             return
         }
-        if small != nil && !smallOn { smallDrop() }
         // The page tells the place by its own clock; near enough means "go on from here".
         let now = position(p)
         let here = abs(start - now) < 4
-        if wantPlay == paused { if smallOn { setPause(paused) } else { wantPlay = !paused; if paused { p.pause() } else { p.play() } } }
+        if wantPlay == paused { wantPlay = !paused; toldAt = Date(); if paused { p.pause() } else { p.play() } }
         if here && url == curUrl && want == cur { track(aid); if inFile(p.url) { p.subtitles(wantSid) }; tell(); return }
         if here && canNext() { nextOpen(url, aid) } else { open(url, aid, here ? now : start, paused) }
         tell()
@@ -120,7 +122,23 @@ final class Film: NSObject {
 
     private func isList(_ url: String) -> Bool { let l = url.lowercased(); return l.contains(".m3u8") || l.contains("/hls/") }
 
-    private func make(_ u: URL, start: Double, aid: Int, waiting: Bool, silent: Bool) -> (Mpv, MpvView) {
+    /// What the server has prepared in pieces goes to iOS' own player, everything else (MKV) to mpv.
+    private func native(_ url: String) -> Bool { isList(url) && !refused.contains(url) }
+
+    private func make(_ u: URL, _ url: String, start: Double, aid: Int, waiting: Bool, silent: Bool) -> (Engine, UIView) {
+        if native(url) {
+            let v = AppleView(frame: view.bounds)
+            let p = Apple(u, view: v, start: start, paused: waiting, silent: silent, speed: Double(speed), volume: volume)
+            p.onState = { [weak self] m in self?.changed(m) }
+            p.onWindow = { [weak self, weak p] open, back, why in
+                guard let self = self, let p = p, self.player === p else { return }
+                self.ev("small window " + (why.isEmpty ? (open ? "opened" + (p.byItself ? " by itself" : "") : "closed") : "not opened: " + why))
+                self.smallTold(open, why)
+                if !open && !back && why.isEmpty { self.setPause(true) } // closed with its cross: the film stands
+                self.tell()
+            }
+            return (p, v)
+        }
         let v = MpvView(frame: view.bounds)
         let p = Mpv(u, view: v, start: start, aid: aid, sid: inFile(u) ? wantSid : 0, paused: waiting, silent: silent, speed: Double(speed), volume: volume, agent: userAgent)
         p.onState = { [weak self] m in self?.changed(m) }
@@ -147,13 +165,16 @@ final class Film: NSObject {
         if view.frame.width < 2 { view.frame = hostBounds() }
         // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
         // On Auto the first size is the one the connection carried a moment ago.
+        aheads = []; outside = 0
+        if native(url) { Sound.film() }
         let budget = auto && level == nil ? Int((AuthProxy.shared.speed() ?? 0) / 1.4) : 0
         changedAt = Date()
         let u = address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0, budget: budget) }
-        let (p, v) = make(u ?? URL(string: "about:blank")!, start: start, aid: isList(url) ? 0 : aid, waiting: paused, silent: muted)
+        let (p, v) = make(u ?? URL(string: "about:blank")!, url, start: start, aid: isList(url) ? 0 : aid, waiting: paused, silent: muted)
         view.addSubview(v)
         player = p
         surface = v
+        (p as? Apple)?.front()
         if u == nil { end(true, "bad address"); return }
         view.isHidden = false
         view.alpha = placed ? 1 : 0.01
@@ -167,9 +188,8 @@ final class Film: NSObject {
     // MARK: time
 
     /// The second the film is at.
-    private func position(_ p: Mpv) -> Double {
-        if let s = small, s.on, p === player { return s.pos }
-        return max(0, p.position)
+    private func position(_ p: Engine) -> Double {
+        max(0, p.position)
     }
 
     // MARK: the next size or sound track, brought in beside the film
@@ -181,7 +201,7 @@ final class Film: NSObject {
     }
 
     private func canNext() -> Bool {
-        guard let p = player, seen, small == nil, nextBad < 2, leaving == nil, shown, UIApplication.shared.applicationState == .active else { return false }
+        guard let p = player, seen, !windowOpen, nextBad < 2, leaving == nil, shown, UIApplication.shared.applicationState == .active else { return false }
         let dur = p.duration
         return dur <= 0 || dur - position(p) > 15
     }
@@ -195,7 +215,7 @@ final class Film: NSObject {
 
     private func nextStart(_ a: URL, _ url: String, _ aid: Int, _ target: Double, _ lead: Double, misses: Int) {
         // It loads, makes the picture of exactly that second and waits there without a sound.
-        let (q, v) = make(AuthProxy.shared.wrap(a, size: want, aid: isList(url) ? aid : 0), start: target, aid: isList(url) ? 0 : aid, waiting: true, silent: true)
+        let (q, v) = make(AuthProxy.shared.wrap(a, size: want, aid: isList(url) ? aid : 0), url, start: target, aid: isList(url) ? 0 : aid, waiting: true, silent: true)
         view.insertSubview(v, at: 0) // under the picture that is shown
         let n = Next(p: q, surface: v, url: url, aid: aid, size: want, target: target, lead: lead)
         n.misses = misses
@@ -268,6 +288,9 @@ final class Film: NSObject {
         old.mute(true)
         player = n.p
         surface = n.surface
+        (old as? Apple)?.back()
+        (n.p as? Apple)?.front()
+        aheads = []; outside = 0
         curUrl = n.url
         cur = n.size
         wantAid = n.aid
@@ -284,64 +307,12 @@ final class Film: NSObject {
 
     // MARK: the small window
 
-    /// The page's button. `on` false: back into the page.
+    /// The page's button. `on` false: back into the page. (iOS gives it only to its own player, not to mpv.)
     func smallWindow(_ on: Bool) {
-        guard let p = player, let a = address(curUrl) else { smallTold(false, "no film"); return }
-        if let s = small { if s.on { s.window(on) }; return }
-        guard on else { return }
-        guard seen, isList(curUrl), next == nil else { smallTold(false, "only for a film the server has prepared"); return }
-        let s = Small(AuthProxy.shared.wrap(a, size: cur, aid: wantAid))
-        small = s
-        s.speed = speed
-        s.surface.frame = view.bounds
-        s.surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.insertSubview(s.surface, at: 0) // under mpv's picture until they change places
-        s.onFail = { [weak self, weak s] why in
-            guard let self = self, let s = s, self.small === s else { return }
-            self.ev("small window: " + why)
-            self.smallTold(false, why)
-            if s.on { let at = s.pos; self.open(self.curUrl, self.wantAid, at, !self.wantPlay); self.tell() } else { self.smallDrop() }
-        }
-        s.onReady = { [weak self, weak s] in if let s = s { self?.smallCross(s) } }
-        s.onEnd = { [weak self] in self?.end(false, "") }
-        s.onWindow = { [weak self, weak s] open, back in
-            guard let self = self, let s = s, self.small === s else { return }
-            self.smallTold(open, "")
-            if !open && !back { self.setPause(true) } // closed with its cross: the film stands
-            self.tell()
-        }
-        s.wait(at: position(p) + (wantPlay ? 3 * Double(speed) : 0))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak s] in
-            guard let self = self, let s = s, self.small === s, !s.on else { return }
-            s.onFail("not ready in 15 s")
-        }
+        guard let a = player as? Apple, seen else { if on { smallTold(false, "only for a film the server has prepared") }; return }
+        if on { nextDrop() }
+        a.window(on)
     }
-
-    /// The new player stands at its second: when the film comes there, they change places.
-    private func smallCross(_ s: Small) {
-        guard small === s, !s.on, let p = player else { return }
-        let gap = s.target - position(p)
-        if wantPlay && gap < -0.5 { // loading took longer
-            s.seek(position(p) + 2 * Double(speed)) { [weak self, weak s] in if let s = s { self?.smallCross(s) } }
-            return
-        }
-        if (wantPlay && gap > 0.06) || !s.possible {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak s] in if let s = s { self?.smallCross(s) } }
-            return
-        }
-        Sound.keep(8)
-        s.take(play: wantPlay)
-        toldAt = Date()
-        applyVolume()
-        p.pause()
-        p.picture(false)
-        surface?.isHidden = true
-        ev("small window: iOS player took over")
-        s.window(true)
-        tell()
-    }
-
-    private func smallDrop() { small?.drop(); small = nil }
 
     private func smallTold(_ on: Bool, _ why: String) {
         js("window.__nvPip&&window.__nvPip(\(on ? "true" : "false"),\(why.isEmpty ? "false" : "true"))")
@@ -353,7 +324,7 @@ final class Film: NSObject {
         close(l.p, l.surface)
     }
 
-    private func close(_ p: Mpv, _ v: UIView?) {
+    private func close(_ p: Engine, _ v: UIView?) {
         p.onState = { _ in }
         v?.isHidden = true // mpv takes its view away itself, when it has let go of it
         p.close()
@@ -406,7 +377,6 @@ final class Film: NSObject {
         if wantPlay == pause { pauseSeq += 1 }
         wantPlay = !pause
         toldAt = Date()
-        if let s = small, s.on { if pause { s.stand() } else { s.go() }; return }
         if pause { p.pause() } else {
             if interrupted { interrupted = false; try? AVAudioSession.sharedInstance().setActive(true) }
             p.play()
@@ -418,7 +388,7 @@ final class Film: NSObject {
         guard let k = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue else { return }
         let resume = ((n.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0) & AVAudioSession.InterruptionOptions.shouldResume.rawValue != 0
         DispatchQueue.main.async {
-            guard self.player != nil, !self.smallOn else { return }
+            guard self.player != nil else { return }
             if k == AVAudioSession.InterruptionType.began.rawValue {
                 self.interrupted = true; self.resumeAfter = self.wantPlay
                 if self.wantPlay { self.setPause(true) }
@@ -438,10 +408,6 @@ final class Film: NSObject {
         if name == "seek" {
             if c.count > 1, let t = (c[1] as? NSNumber)?.doubleValue, t >= 0 {
                 seekSeq += 1
-                if let s = small {
-                    if s.on { seeking = true; s.seek(t) { [weak self] in self?.seeking = false; self?.tell() }; return }
-                    smallDrop(); smallTold(false, "the film was moved")
-                }
                 if next != nil { nextNow(t); return } // a jump loads anew anyway: straight in the new size
                 seeking = true
                 p.seek(t)
@@ -453,7 +419,7 @@ final class Film: NSObject {
         switch prop {
         case "pause": setPause((v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false))
         case "speed":
-            if let s = (v as? NSNumber)?.doubleValue, s >= 0.25, s <= 4 { speed = Float(s); if let w = small { w.speed = speed; if w.on { if wantPlay { w.go() }; return } }; p.rate(Double(speed)) }
+            if let s = (v as? NSNumber)?.doubleValue, s >= 0.25, s <= 4 { speed = Float(s); p.rate(Double(speed)) }
         case "mute": muted = (v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false); applyVolume()
         case "volume":
             volume = max(0, min(300, (v as? NSNumber)?.doubleValue ?? 100)); applyVolume()
@@ -482,35 +448,51 @@ final class Film: NSObject {
     // MARK: Auto
 
     /// The page stands on Auto: in a room it asks for no size at all, in the library the app is told (Shims.page).
-    private var auto: Bool { pageAuto || (asked.h == 0 && isList(curUrl)) }
+    private var auto: Bool { isAuto(curUrl) }
+    private func isAuto(_ url: String) -> Bool { pageAuto || (asked.h == 0 && isList(url)) }
+    /// iOS' own player changes between the sizes by itself.
+    private var free: Bool { auto && native(curUrl) && !steer }
 
     func setAuto(_ on: Bool) {
         if pageAuto == on { return }
         pageAuto = on
-        if !on { level = nil }
+        if !on { level = nil; steer = false }
         if player != nil { resize() }
     }
 
-    private func wish() -> FilmSize {
-        if auto, let l = level, asked.h == 0 || l.h <= asked.h { return l }
+    private func wish(_ url: String) -> FilmSize {
+        if isAuto(url), native(url), !steer { var a = asked; a.any = true; return a }
+        if isAuto(url), let l = level, asked.h == 0 || l.h <= asked.h { return l }
         return asked
     }
 
     /// Once a second: is the size right for this connection? Down before the film has to stop, up only with much to spare.
-    private func autoStep(_ p: Mpv, _ stands: Double) {
-        guard auto, isList(curUrl), UIApplication.shared.applicationState == .active, seen, wantPlay, small == nil, next == nil, leaving == nil, !seeking, 
+    private func autoStep(_ p: Engine, _ stands: Double) {
+        guard auto, isList(curUrl), UIApplication.shared.applicationState == .active, seen, wantPlay, !windowOpen, next == nil, leaving == nil, !seeking, 
               let ladder = AuthProxy.shared.ladder(of: p.url), ladder.all.count > 1 else { return }
-        if level == nil { level = FilmSize(h: ladder.chosen.h, kbps: ladder.chosen.kbps, top: 0); want = wish(); cur = want }
+        let ahead = p.loadedTo - position(p)
+        aheads.append(ahead); if aheads.count > 5 { aheads.removeFirst() }
+        if free {
+            // iOS changes the size itself. Only when the film stands all the same does the app take over.
+            if stands > 5, let f = AuthProxy.shared.speed(), ladder.all.contains(where: { Double($0.kbps) > f }) {
+                ev(String(format: "auto: stands at %.1f Mbit/s, the app picks the size now", f / 1000))
+                steer = true; level = nil; want = wish(curUrl); downAt = Date()
+                open(curUrl, wantAid, position(p), false)
+            }
+            return
+        }
+        if level == nil { level = FilmSize(h: ladder.chosen.h, kbps: ladder.chosen.kbps, top: 0); want = wish(curUrl); cur = want }
         let now = ladder.chosen, top = asked.h > 0 ? asked.h : asked.top
         let may = ladder.all.filter { top <= 0 || $0.h <= top + 8 }
         // A size that is smaller and yet heavier than another one is of no use here.
         let useful = may.filter { a in !may.contains { $0 != a && $0.h >= a.h && $0.kbps <= a.kbps } }.sorted { $0.kbps < $1.kbps }
         let since = Date().timeIntervalSince(changedAt), fast = AuthProxy.shared.speed()
-        let ahead = p.loadedTo - position(p)
         let need = Double(now.kbps)
         var to: AuthProxy.Level?
+        // Right after the start little is loaded and the speed is hardly known: as long as more and more is there, all is well.
+        let grows = aheads.count >= 4 && ahead > aheads[0] + 0.5
         let slow = fast.map { $0 < need * 1.15 && ahead < 14 } ?? (stands > 5)
-        if since > 6 && slow {
+        if (since > 12 || (since > 5 && stands > 2)) && slow && !grows {
             let less = useful.filter { $0.kbps < now.kbps }
             to = less.last { Double($0.kbps) * 1.4 <= (fast ?? need * 0.5) } ?? less.first
             if to != nil { downAt = Date() }
@@ -520,33 +502,33 @@ final class Film: NSObject {
         guard let t = to else { return }
         ev(String(format: "auto: %.1f Mbit/s, %.0f s ahead: %dp to %dp", (fast ?? 0) / 1000, ahead, now.h, t.h))
         level = FilmSize(h: t.h, kbps: t.kbps, top: 0)
-        want = wish()
+        want = wish(curUrl)
         changedAt = Date()
         if canNext() && ahead > 5 { nextOpen(curUrl, wantAid) } else { open(curUrl, wantAid, position(p), false) }
     }
 
     /// The film does not even begin because the size is too heavy for the connection: straight to one it carries.
-    private func lighter(_ p: Mpv) -> Bool {
-        guard auto, isList(curUrl),  let ladder = AuthProxy.shared.ladder(of: p.url), let f = AuthProxy.shared.speed(),
+    private func lighter(_ p: Engine) -> Bool {
+        guard auto, !free, isList(curUrl), let ladder = AuthProxy.shared.ladder(of: p.url), let f = AuthProxy.shared.speed(),
               f < Double(ladder.chosen.kbps) * 1.15 else { return false }
         let less = ladder.all.filter { $0.kbps < ladder.chosen.kbps && $0.h <= ladder.chosen.h }.sorted { $0.kbps < $1.kbps }
         guard let t = less.last(where: { Double($0.kbps) * 1.4 <= f }) ?? less.first else { return false }
         ev(String(format: "auto: %.1f Mbit/s, too slow to begin: %dp to %dp", f / 1000, ladder.chosen.h, t.h))
         level = FilmSize(h: t.h, kbps: t.kbps, top: 0)
-        want = wish(); downAt = Date()
+        want = wish(curUrl); downAt = Date()
         open(curUrl, wantAid, position(p), !wantPlay)
         return true
     }
 
     /// How long the film has been standing although it should run.
-    private func stands(_ p: Mpv) -> Double {
-        guard seen, wantPlay, !smallOn else { return 0 }
+    private func stands(_ p: Engine) -> Double {
+        guard seen, wantPlay else { return 0 }
         return max(0, min(p.stands, Date().timeIntervalSince(toldAt), Date().timeIntervalSince(changedAt)) - 0.4)
     }
 
     /// A film that hangs for good (after a sleep of the app, a broken connection): it is opened anew at its place.
-    private func rescue(_ p: Mpv, _ stands: Double) -> Bool {
-        guard stands > 6, next == nil, UIApplication.shared.applicationState == .active else { return false }
+    private func rescue(_ p: Engine, _ stands: Double) -> Bool {
+        guard stands > 6, next == nil, !windowOpen, UIApplication.shared.applicationState == .active else { return false }
         if stands < 22 && AuthProxy.shared.moving() { return false } // the connection is slow, but pieces are coming
         reopened = reopened.filter { Date().timeIntervalSince($0) < 120 }
         if reopened.count >= 4 { return false }
@@ -559,11 +541,11 @@ final class Film: NSObject {
     // MARK: the app goes to sleep and comes back
 
     @objc private func asleep() {
-        guard let p = player, !smallOn else { return }
+        guard let p = player else { return }
         asleepAt = Date(); tickedAt = Date(); slept = false
         nextDrop()
         leave()
-        p.hide() // the sound goes on; iOS lets nobody draw now
+        p.hide() // the sound goes on (mpv: iOS lets nobody draw now)
         ev("app out of sight")
     }
 
@@ -571,10 +553,14 @@ final class Film: NSObject {
     @objc private func awake() {
         guard let t = asleepAt else { return }
         asleepAt = nil
-        guard let p = player, !smallOn else { return }
+        guard let p = player else { return }
         let away = Date().timeIntervalSince(t), at = position(p)
         if Date().timeIntervalSince(tickedAt) > 3 { slept = true }
-        guard slept || want != cur || !seen else { p.picture(true); return }
+        guard slept || want != cur || !seen else {
+            p.picture(true)
+            if let a = p as? Apple, a.windowOpen, a.byItself { a.window(false) } // the page is seen again
+            return
+        }
         if away > 15 { AuthProxy.shared.restart() }
         AuthProxy.shared.forgetSpeed()
         ev(String(format: "back after %.0f s, opened again", away))
@@ -585,7 +571,7 @@ final class Film: NSObject {
     /// Another size of the same stream was picked on the page.
     private func resize() {
         sizeWork = nil
-        want = wish()
+        want = wish(curUrl)
         guard let p = player, want != (next?.size ?? cur) else { return }
         let url = next?.url ?? curUrl, aid = next?.aid ?? wantAid
         nextDrop()
@@ -610,8 +596,6 @@ final class Film: NSObject {
     var brightness: CGFloat = 1
 
     private func applyVolume() {
-        if let s = small { s.av.isMuted = muted; s.av.volume = Float(max(0, min(100, volume)) / 100) }
-        if smallOn { player?.mute(true); return }
         player?.volume(volume)
         player?.mute(muted)
     }
@@ -641,14 +625,16 @@ final class Film: NSObject {
                 tell(); return
             } else if Date().timeIntervalSince(opened) > 9 && lighter(p) { tell(); return
             } else if Date().timeIntervalSince(opened) > (AuthProxy.shared.moving() ? 60 : noPictureAt) {
+                if p is Apple { toMpv("no picture in time"); return }
                 end(true, "no picture in \(Int(noPictureAt)) s, mpv: " + p.state.rawValue + " " + MpvLog.shared.tail().replacingOccurrences(of: "\"", with: "'"))
                 return
             }
         }
-        if let s = small, s.on { // the window has a pause button of its own
-            if Date().timeIntervalSince(toldAt) > 1 && !seeking && (s.av.timeControlStatus == .paused) == wantPlay { pauseSeq += 1; wantPlay.toggle(); toldAt = Date() }
+        if let a = p as? Apple { // paused or started without the page: the small window's own button, headphones pulled out
+            if Date().timeIntervalSince(toldAt) > 1 && !interrupted && (a.stoppedOutside || a.startedOutside) { outside += 1 } else { outside = 0 }
+            if outside >= 3 { outside = 0; setPause(a.stoppedOutside) }
         }
-        if !smallOn { seeking = p.moving }
+        seeking = p.moving
         let still = stands(p)
         if rescue(p, still) { tell(); return }
         ticks += 1
@@ -664,8 +650,8 @@ final class Film: NSObject {
 
     /// Pictures shown and lost since the film was opened (each new player counts from 0 again).
     private var frames = (shown: 0, lost: 0, p: 0, l: 0, id: ObjectIdentifier?.none)
-    private func count(_ p: Mpv) {
-        let id = ObjectIdentifier(p), (s, l) = p.frames
+    private func count(_ p: Engine) {
+        let id = ObjectIdentifier(p as AnyObject), (s, l) = p.frames
         if frames.id != id { frames.id = id; frames.p = player === p && frames.shown == 0 ? 0 : s; frames.l = l }
         frames.shown += max(0, s - frames.p); frames.p = s
         frames.lost += max(0, l - frames.l); frames.l = l
@@ -681,7 +667,7 @@ final class Film: NSObject {
         let waits = seeking || stands(p) > 0.7 // the page shows its wheel and holds its clock
         let have = p.loadedTo
         let net = AuthProxy.shared.speed().map { String(format: " · %.1f Mbit/s, %.0f s ahead", $0 / 1000, max(0, have - pos)) } ?? ""
-        let info = "\(note) · \(smallOn ? "iOS player" : "mpv") in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty || smallOn ? "" : " · " + facts) + net + AuthProxy.shared.status() + " · app \(appVersion)" + (MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
+        let info = "\(note) · \(p.name) in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty ? "" : " · " + facts) + net + AuthProxy.shared.status() + " · app \(appVersion)" + (p is Apple || MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(waits ? "true" : "false"),buffered:\(max(pos, have)),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
@@ -690,11 +676,22 @@ final class Film: NSObject {
 
     // MARK: ending
 
-    private func changed(_ from: Mpv) {
-        if let n = next, n.p === from { nextFailed("mpv " + from.state.rawValue); return }
+    private func changed(_ from: Engine) {
+        if let n = next, n.p === from { nextFailed(from.name + " " + from.state.rawValue); return }
         guard let p = player, p === from else { return }
         if p.state == .ended { end(false, "") }
+        else if let a = p as? Apple { if a.state == .error { toMpv(a.why) } }
         else if p.state == .error { end(true, "mpv: " + MpvLog.shared.tail().replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\\", with: "/")) }
+    }
+
+    /// iOS' own player cannot play this list: mpv tries it.
+    private func toMpv(_ why: String) {
+        guard let p = player else { return }
+        ev("iOS player: " + why + ", mpv goes on")
+        refused.insert(curUrl)
+        level = nil; want = wish(curUrl)
+        open(curUrl, wantAid, position(p), !wantPlay)
+        tell()
     }
 
     /// The film is over, or the app cannot play it (then the page plays it its own way).
@@ -722,7 +719,7 @@ final class Film: NSObject {
     /// Every player goes; the place on the screen stays.
     private func clear() {
         timer?.invalidate(); timer = nil
-        if small != nil { smallDrop(); smallTold(false, "") }
+        if windowOpen { smallTold(false, "") }
         nextDrop()
         leave()
         if let p = player { player = nil; close(p, surface) }
