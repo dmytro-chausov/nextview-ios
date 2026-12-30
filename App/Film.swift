@@ -70,6 +70,9 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     private var nextBad = 0
     private var leaving: (p: VLCMediaPlayer, surface: UIView)?
     private var speed: Float = 1
+    private var asked = FilmSize(), pageAuto = false // the page's size (on Auto: the highest one) and whether it stands on Auto
+    private var level: FilmSize?                     // on Auto: the size the app has taken for this connection
+    private var changedAt = Date(), downAt = Date.distantPast, reopened: [Date] = [], asleepAt: Date?, ticks = 0
     private var want = FilmSize(), cur = FilmSize() // the size asked by the page, the size that plays
     private var sizeWork: DispatchWorkItem?
     private var toldAt = Date(), healed = 0 // the last word about pause / play, and how often it had to be said again
@@ -99,6 +102,9 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 self.end(true, "the server answered \(code): no signed-in session for \(URL(string: u)?.lastPathComponent ?? "")")
             }
         }
+        let c = NotificationCenter.default
+        c.addObserver(self, selector: #selector(asleep), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        c.addObserver(self, selector: #selector(awake), name: UIApplication.didBecomeActiveNotification, object: nil)
         VLCLibrary.shared().loggers = [VLCLog.shared]
         view.backgroundColor = .black
         view.isHidden = true
@@ -126,13 +132,15 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         wantSlang = (o["slang"] as? String) ?? ""
         wantScount = (o["scount"] as? NSNumber)?.intValue ?? 0
-        want = FilmSize(h: max(0, (o["vsize"] as? NSNumber)?.intValue ?? 0), kbps: max(0, (o["vkbps"] as? NSNumber)?.intValue ?? 0), top: max(0, (o["vmax"] as? NSNumber)?.intValue ?? 0))
+        asked = FilmSize(h: max(0, (o["vsize"] as? NSNumber)?.intValue ?? 0), kbps: max(0, (o["vkbps"] as? NSNumber)?.intValue ?? 0), top: max(0, (o["vmax"] as? NSNumber)?.intValue ?? 0))
+        if url != curUrl { level = nil }
+        want = wish()
         sizeWork?.cancel(); sizeWork = nil
         sidDone = false
         hideLater(false)
         nextDrop()
         guard let p = player else {
-            pauseSeq = 0; seekSeq = 0; nextBad = 0; speed = 1; events = []
+            pauseSeq = 0; seekSeq = 0; nextBad = 0; speed = 1; events = []; reopened = []; asleepAt = nil
             open(url, aid, start, paused)
             return
         }
@@ -190,18 +198,17 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let v = newSurface()
         view.addSubview(v)
         // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
-        let u = address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0) }
-        let p = make(u ?? URL(string: "about:blank")!, v, start: start, aid: isList(url) ? 0 : aid, waiting: false)
+        // On Auto the first size is the one the connection carried a moment ago.
+        let budget = auto && level == nil ? Int((AuthProxy.shared.speed() ?? 0) / 1.4) : 0
+        changedAt = Date()
+        let u = address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0, budget: budget) }
+        let p = make(u ?? URL(string: "about:blank")!, v, start: start, aid: isList(url) ? 0 : aid, waiting: paused)
         player = p
         surface = v
         if u == nil { end(true, "bad address"); return }
         view.isHidden = false
         view.alpha = placed ? 1 : 0.01
         p.play()
-        if paused { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak p] in
-            guard let self = self, let p = p, self.player === p, !self.wantPlay else { return }
-            p.pause()
-        } }
         applyVolume()
         UIApplication.shared.isIdleTimerDisabled = true
         timer?.invalidate()
@@ -274,7 +281,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
 
     private func nextOpen(_ url: String, _ aid: Int) {
         guard let p = player, let a = address(url) else { return }
-        let lead = !wantPlay ? 0 : isList(url) ? 7.0 : 6.0
+        let lead = !wantPlay ? 0 : 5.0
         nextStart(a, url, aid, spot(p, url, lead), lead, misses: 0)
         ev("next: opening beside the film")
     }
@@ -330,7 +337,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 n.look = now.addingTimeInterval(20)
                 return
             }
-            if gap < -0.3 { again(n, lead: min(16, n.lead + 4)); return } // the film has gone past
+            if gap < -8 { again(n, lead: min(16, n.lead + 6)); return } // the film has gone far past (a little is made up by speed)
             if gap > 0.1 * Double(speed) { return }                      // the film comes nearer
             Sound.keep(6)
             n.p.audio?.volume = 0
@@ -400,6 +407,8 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         seeking = false; note = "ready"
         applyVolume()
         leaving = (old, oldSurface)
+        changedAt = Date()
+        AuthProxy.shared.forgetSpeed() // two were loading: what was measured was half of it
         ev(String(format: "next: took over after %.1f s, off by %d ms", Date().timeIntervalSince(n.began), Int(gap * 1000)))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.leave() }
         applyTracks()
@@ -495,7 +504,9 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
 
     /// The new one could not wait beside the film: the plain way, with a short stop.
     private func nextFailed(_ why: String) {
-        guard let p = player, next != nil else { return }
+        guard let p = player, let n = next else { return }
+        // It runs, only not exactly beside: a small jump is better than a black picture.
+        if n.runs && wantPlay && isLive(n.p) && n.p.isPlaying && abs(position(n.p) - position(p)) < 12 { ev("next: " + why); cross(n, position(n.p) - position(p)); return }
         nextBad += 1
         ev("next: " + why + ", the plain way")
         nextNow(position(p))
@@ -547,6 +558,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 }
                 if next != nil { nextNow(t); return } // a jump loads anew anyway: straight in the new size
                 seeking = true
+                if let u = p.media?.url { AuthProxy.shared.moved(u) }
                 clocks[ObjectIdentifier(p)] = Clock(ms: t * 1000, stamp: Date(), live: false, rate: Double(speed))
                 p.time = VLCTime(int: Int32(min(Double(Int32.max / 2), t * 1000)))
             }
@@ -576,7 +588,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         case "vsize", "vkbps", "vmax":
             // They come one after another: taken together a moment later.
             let n = max(0, (v as? NSNumber)?.intValue ?? 0)
-            if prop == "vsize" { want.h = n } else if prop == "vkbps" { want.kbps = n } else { want.top = n }
+            if prop == "vsize" { asked.h = n } else if prop == "vkbps" { asked.kbps = n } else { asked.top = n }
             sizeWork?.cancel()
             let w = DispatchWorkItem { [weak self] in self?.resize() }
             sizeWork = w
@@ -585,9 +597,109 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         }
     }
 
+    // MARK: Auto
+
+    /// The page stands on Auto: in a room it asks for no size at all, in the library the app is told (Shims.page).
+    private var auto: Bool { pageAuto || (asked.h == 0 && isList(curUrl)) }
+
+    func setAuto(_ on: Bool) {
+        if pageAuto == on { return }
+        pageAuto = on
+        if !on { level = nil }
+        if player != nil { resize() }
+    }
+
+    private func wish() -> FilmSize {
+        if auto, let l = level, asked.h == 0 || l.h <= asked.h { return l }
+        return asked
+    }
+
+    /// Once a second: is the size right for this connection? Down before the film has to stop, up only with much to spare.
+    private func autoStep(_ p: VLCMediaPlayer, _ stands: Double) {
+        guard auto, isList(curUrl), UIApplication.shared.applicationState == .active, seen, wantPlay, small == nil, next == nil, leaving == nil, !seeking, let u = p.media?.url,
+              let ladder = AuthProxy.shared.ladder(of: u), ladder.all.count > 1 else { return }
+        if level == nil { level = FilmSize(h: ladder.chosen.h, kbps: ladder.chosen.kbps, top: 0); want = wish(); cur = want }
+        let now = ladder.chosen, top = asked.h > 0 ? asked.h : asked.top
+        let may = ladder.all.filter { top <= 0 || $0.h <= top + 8 }
+        // A size that is smaller and yet heavier than another one is of no use here.
+        let useful = may.filter { a in !may.contains { $0 != a && $0.h >= a.h && $0.kbps <= a.kbps } }.sorted { $0.kbps < $1.kbps }
+        let since = Date().timeIntervalSince(changedAt), fast = AuthProxy.shared.speed()
+        let ahead = (AuthProxy.shared.have(of: u) ?? 0) - position(p)
+        let need = Double(now.kbps)
+        var to: AuthProxy.Level?
+        let slow = fast.map { $0 < need * 1.15 && ahead < 14 } ?? (stands > 5)
+        if since > 6 && slow {
+            let less = useful.filter { $0.kbps < now.kbps }
+            to = less.last { Double($0.kbps) * 1.4 <= (fast ?? need * 0.5) } ?? less.first
+            if to != nil { downAt = Date() }
+        } else if let f = fast, stands < 1, since > 20, Date().timeIntervalSince(downAt) > 40, ahead > 8, nextBad < 2 {
+            to = useful.last { $0.h > now.h && Double($0.kbps) * 1.7 <= f }
+        }
+        guard let t = to else { return }
+        ev(String(format: "auto: %.1f Mbit/s, %.0f s ahead: %dp to %dp", (fast ?? 0) / 1000, ahead, now.h, t.h))
+        level = FilmSize(h: t.h, kbps: t.kbps, top: 0)
+        want = wish()
+        changedAt = Date()
+        if canNext() && ahead > 5 { nextOpen(curUrl, wantAid) } else { open(curUrl, wantAid, position(p), false) }
+    }
+
+    /// The film does not even begin because the size is too heavy for the connection: straight to one it carries.
+    private func lighter(_ p: VLCMediaPlayer) -> Bool {
+        guard auto, isList(curUrl), let u = p.media?.url, let ladder = AuthProxy.shared.ladder(of: u), let f = AuthProxy.shared.speed(),
+              f < Double(ladder.chosen.kbps) * 1.15 else { return false }
+        let less = ladder.all.filter { $0.kbps < ladder.chosen.kbps && $0.h <= ladder.chosen.h }.sorted { $0.kbps < $1.kbps }
+        guard let t = less.last(where: { Double($0.kbps) * 1.4 <= f }) ?? less.first else { return false }
+        ev(String(format: "auto: %.1f Mbit/s, too slow to begin: %dp to %dp", f / 1000, ladder.chosen.h, t.h))
+        level = FilmSize(h: t.h, kbps: t.kbps, top: 0)
+        want = wish(); downAt = Date()
+        open(curUrl, wantAid, position(p), !wantPlay)
+        return true
+    }
+
+    /// How long the film has been standing although it should run.
+    private func stands(_ p: VLCMediaPlayer) -> Double {
+        guard seen, wantPlay, !seeking, !smallOn, let c = clocks[ObjectIdentifier(p)] else { return 0 }
+        return max(0, min(Date().timeIntervalSince(c.stamp), Date().timeIntervalSince(toldAt), Date().timeIntervalSince(changedAt)) - 1.8)
+    }
+
+    /// VLC sometimes hangs for good (after a sleep of the app, a broken connection): then the film is opened anew at its place.
+    private func rescue(_ p: VLCMediaPlayer, _ stands: Double) -> Bool {
+        guard stands > 6, next == nil, UIApplication.shared.applicationState == .active else { return false }
+        if stands < 22 && AuthProxy.shared.moving() { return false } // the connection is slow, but pieces are coming
+        reopened = reopened.filter { Date().timeIntervalSince($0) < 120 }
+        if reopened.count >= 4 { return false }
+        reopened.append(Date())
+        ev(String(format: "stands for %.0f s, opened again", stands))
+        open(curUrl, wantAid, position(p), false)
+        return true
+    }
+
+    // MARK: the app goes to sleep and comes back
+
+    @objc private func asleep() {
+        guard player != nil, !smallOn else { return }
+        asleepAt = Date()
+        nextDrop()
+    }
+
+    /// iOS takes the picture's decoder (and often the connections) from an app that is not seen: the film is opened anew.
+    @objc private func awake() {
+        guard let t = asleepAt else { return }
+        asleepAt = nil
+        guard let p = player, !smallOn else { return }
+        let away = Date().timeIntervalSince(t), at = position(p)
+        guard away > 1.5 || want != cur else { return }
+        if away > 15 { AuthProxy.shared.restart() }
+        AuthProxy.shared.forgetSpeed()
+        ev(String(format: "back after %.0f s, opened again", away))
+        open(curUrl, wantAid, at, !wantPlay)
+        tell()
+    }
+
     /// Another size of the same stream was picked on the page.
     private func resize() {
         sizeWork = nil
+        want = wish()
         guard let p = player, want != (next?.size ?? cur) else { return }
         let url = next?.url ?? curUrl, aid = next?.aid ?? wantAid
         nextDrop()
@@ -654,7 +766,8 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 if speed != 1 { setRate(p, speed) }
                 applyVolume()
                 place(); onLook()
-            } else if Date().timeIntervalSince(opened) > (size.width > 0 ? 45 : noPictureAt) {
+            } else if Date().timeIntervalSince(opened) > 9 && lighter(p) { tell(); return
+            } else if Date().timeIntervalSince(opened) > (size.width > 0 ? 45 : AuthProxy.shared.moving() ? 60 : noPictureAt) {
                 end(true, "no picture in \(Int(noPictureAt)) s, VLC: " + stateName(p) + " " + VLCLog.shared.tail().replacingOccurrences(of: "\"", with: "'"))
                 return
             }
@@ -669,6 +782,10 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         // A jump is over when the player tells its new place (standing still it tells none).
         if !smallOn, seeking, let c = clocks[ObjectIdentifier(p)], c.live || Date().timeIntervalSince(c.stamp) > (wantPlay ? 10 : 1.5) { seeking = false }
         applyTracks()
+        let still = stands(p)
+        if rescue(p, still) { tell(); return }
+        ticks += 1
+        if ticks % 4 == 0 { autoStep(p, still) }
         tell()
         updateNowPlaying(pos, dur)
     }
@@ -690,10 +807,13 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let dur = Double(p.media?.length.intValue ?? 0) / 1000
         let size = p.videoSize
         let at = Int(Date().timeIntervalSince1970 * 1000)
-        let info = "\(note) · \(smallOn ? "iOS player" : "VLC") in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
+        let waits = seeking || stands(p) > 0.7 // the page shows its wheel and holds its clock
+        let have = p.media?.url.flatMap { AuthProxy.shared.have(of: $0) } ?? pos + 10
+        let net = AuthProxy.shared.speed().map { String(format: " · %.1f Mbit/s, %.0f s ahead", $0 / 1000, max(0, have - pos)) } ?? ""
+        let info = "\(note) · \(smallOn ? "iOS player" : "VLC") in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + net + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(seeking ? "true" : "false"),buffered:\(pos + 10),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
+        let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(waits ? "true" : "false"),buffered:\(max(pos, have)),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
         js(s)
     }
 

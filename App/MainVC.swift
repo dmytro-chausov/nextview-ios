@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.3.10"
+let appVersion = "0.3.11"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -520,6 +520,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             }
         case "voice": Sound.room(voice: (arg as? Bool) ?? false)
         case "stop": film.stop()
+        case "auto": film.setAuto((arg as? Bool) ?? false)
         case "pip": film.smallWindow((arg as? Bool) ?? true)
         case "rect": film.rect((arg as? String) ?? "")
         case "full": setFull((arg as? Bool) ?? false)

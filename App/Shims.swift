@@ -42,6 +42,10 @@ enum Shims {
     document.documentElement.appendChild(s)}catch(e){}};
     if(document.documentElement&&document.readyState!=='loading')css();else document.addEventListener('DOMContentLoaded',css)})();
     if(!on)return;
+    // The library stands on "Auto": the app then fits the size to the connection itself (in a room the page asks for no size).
+    (function(){var was=null,tell=function(){var a=false;try{a=location.pathname.indexOf('/party/')<0&&JSON.parse(localStorage.getItem('nextview.quality')||'"auto"')==='auto'}catch(e){}
+      if(a!==was){was=a;P('auto',a)}};
+      tell();setInterval(tell,1000);var play=A.play,cmd=A.command;A.play=function(j){tell();return play.call(A,j)};A.command=function(j){tell();return cmd.call(A,j)}})();
     // Picture in picture: for the app's film the app opens the small window; a film the page plays itself uses the iPhone's own way.
     try{(function(){var V=HTMLVideoElement.prototype,old=V.requestPictureInPicture,mine=null,wait=null;
     var ev=function(v,n){try{v.dispatchEvent(new Event(n,{bubbles:true}))}catch(e){}};
