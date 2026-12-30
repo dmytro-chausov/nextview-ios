@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.5.6"
+let appVersion = "0.5.7"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -50,7 +50,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let film = Film()
     private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
     private let strip = TopStrip()
-    private let cover = UIView()
+    private let cover = Pulse()
     private var coverNo = 0
     private var stripShown: NSLayoutConstraint!, stripGone: NSLayoutConstraint!
     private var filmSeen = Date.distantPast
@@ -217,26 +217,17 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         }
     }
 
-    /// The logo while the library is on its way, instead of an empty dark screen.
+    /// The play sign that is drawn again and again while the library is on its way. Over the whole screen, the strip too.
     private func coverUp() {
         if cover.superview == nil {
-            cover.backgroundColor = view.backgroundColor
-            cover.isUserInteractionEnabled = false
-            let logo = UIImageView(image: UIImage(named: "Logo"))
-            logo.contentMode = .scaleAspectFit
-            logo.layer.cornerRadius = 20; logo.layer.cornerCurve = .continuous; logo.clipsToBounds = true
-            let wheel = UIActivityIndicatorView(style: .medium)
-            wheel.color = UIColor(white: 1, alpha: 0.6); wheel.startAnimating()
-            for v in [cover, logo, wheel] { v.translatesAutoresizingMaskIntoConstraints = false }
-            view.addSubview(cover); cover.addSubview(logo); cover.addSubview(wheel)
+            cover.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(cover)
             NSLayoutConstraint.activate([
-                cover.topAnchor.constraint(equalTo: strip.bottomAnchor), cover.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                cover.topAnchor.constraint(equalTo: view.topAnchor), cover.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                 cover.leadingAnchor.constraint(equalTo: view.leadingAnchor), cover.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                logo.centerXAnchor.constraint(equalTo: view.centerXAnchor), logo.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -20),
-                logo.widthAnchor.constraint(equalToConstant: 84), logo.heightAnchor.constraint(equalToConstant: 84),
-                wheel.centerXAnchor.constraint(equalTo: view.centerXAnchor), wheel.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: 22),
             ])
         }
+        cover.start()
         cover.layer.removeAllAnimations()
         cover.alpha = 1; cover.isHidden = false
         coverNo += 1
@@ -248,7 +239,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         if cover.isHidden || cover.superview == nil { return }
         coverNo += 1
         let no = coverNo
-        UIView.animate(withDuration: 0.15, animations: { self.cover.alpha = 0 }) { _ in if self.coverNo == no { self.cover.isHidden = true } }
+        UIView.animate(withDuration: 0.15, animations: { self.cover.alpha = 0 }) { _ in if self.coverNo == no { self.cover.isHidden = true; self.cover.stop() } }
     }
 
     @objc private func goHome() { showSetup() }
