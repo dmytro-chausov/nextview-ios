@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.3.7"
+let appVersion = "0.3.8"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -49,6 +49,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let strip = TopStrip()
     private var stripShown: NSLayoutConstraint!, stripGone: NSLayoutConstraint!
     private var filmSeen = Date.distantPast
+    private var inside: [NSLayoutConstraint] = [], edges: [NSLayoutConstraint] = [] // the pages' place: usual, full screen
     private let routePicker = AVRoutePickerView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
     private var lastAuto: [String: Date] = [:]
     private var pageFull = false
@@ -126,13 +127,20 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         for v in [filmHost, dim, glow, web!, setup!] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
-            NSLayoutConstraint.activate([
+            inside += [
                 v.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
                 v.topAnchor.constraint(equalTo: strip.bottomAnchor),
                 v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            ])
+            ]
+            edges += [
+                v.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                v.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                v.topAnchor.constraint(equalTo: view.topAnchor),
+                v.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ]
         }
+        NSLayoutConstraint.activate(inside)
         filmHost.clipsToBounds = true
         filmHost.addSubview(film.view)
         dim.backgroundColor = .black; dim.alpha = 0; dim.isUserInteractionEnabled = false
@@ -237,6 +245,11 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func setFull(_ on: Bool) {
         if pageFull == on { return }
         pageFull = on
+        // Full screen: the film takes the whole glass, the buttons keep clear of the notch (see the page's --nv-sl / --nv-sr).
+        NSLayoutConstraint.deactivate(on ? inside : edges)
+        NSLayoutConstraint.activate(on ? edges : inside)
+        view.backgroundColor = on ? .black : UIColor(red: 0.043, green: 0.043, blue: 0.063, alpha: 1)
+        tellInsets()
         stripLook()
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
@@ -244,6 +257,17 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         if let scene = view.window?.windowScene {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscape : .allButUpsideDown)) { _ in }
         }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        tellInsets()
+    }
+
+    private func tellInsets() {
+        guard web != nil else { return }
+        let i = pageFull ? view.safeAreaInsets : .zero
+        js("(function(s){s.setProperty('--nv-sl','\(Int(i.left))px');s.setProperty('--nv-sr','\(Int(i.right))px')})(document.documentElement.style)")
     }
 
     // MARK: showing the two pages
