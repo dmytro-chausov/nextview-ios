@@ -1,6 +1,8 @@
 name: selftest
 # Plays an MKV (HEVC + AC3) over HTTP in the iOS simulator with the app's own player (VLC) and prints what happened.
 on: workflow_dispatch
+permissions:
+  contents: write
 jobs:
   sim:
     runs-on: macos-15
@@ -46,6 +48,9 @@ jobs:
           xcrun simctl launch "$UDID" app.nextview.ios -server http://127.0.0.1:8099 -nvlibrary >/dev/null; sleep 6
           xcrun simctl io "$UDID" screenshot shots/2-page-with-home-button.png
           echo "--- server log (requests, cookie seen)"; sort /tmp/http.log | uniq -c | sort -rn | head -15
-      - uses: actions/upload-artifact@v4
+      - name: Pictures to a release
         if: always()
-        with: { name: shots, path: shots/ }
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release delete selftest-shots --yes --cleanup-tag 2>/dev/null || true
+          gh release create selftest-shots shots/*.png --prerelease --title "self-test pictures" --notes "pictures from the simulator"

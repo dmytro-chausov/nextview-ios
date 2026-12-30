@@ -89,7 +89,8 @@ final class AuthProxy: NSObject {
         req.httpShouldHandleCookies = false
         if let h = url.host?.lowercased(), hosts.contains(h), !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
-        if let r = range { req.setValue(r, forHTTPHeaderField: "Range") }
+        // A playlist is rewritten, so it is always fetched whole and answered 200 (a range of it would be wrong).
+        if let r = range, !url.path.lowercased().hasSuffix(".m3u8") { req.setValue(r, forHTTPHeaderField: "Range") }
         let job = Job(proxy: self, conn: c, url: url, head: parts[0] == "HEAD")
         jobs[ObjectIdentifier(job)] = job
         job.start(session: session, request: req)
@@ -177,8 +178,8 @@ final class AuthProxy: NSObject {
 
         func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             if isList && !closed {
-                let out = status == 200 ? proxy.rewrite(body, base: url) : body
-                let head = "HTTP/1.1 \(status) x\r\nContent-Type: \(type.isEmpty ? "application/vnd.apple.mpegurl" : type)\r\nContent-Length: \(out.count)\r\nConnection: close\r\n\r\n"
+                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: url) : body
+                let head = "HTTP/1.1 \(status == 206 ? 200 : status) x\r\nContent-Type: \(type.isEmpty ? "application/vnd.apple.mpegurl" : type)\r\nContent-Length: \(out.count)\r\nConnection: close\r\n\r\n"
                 conn.send(content: Data(head.utf8) + out, completion: .contentProcessed { _ in })
             } else if !isList && !headOnly && error != nil && status == 200 && !closed {
                 // upstream broke in the middle: close, the player asks again
