@@ -1,20 +1,58 @@
 """Asks App Store Connect whether everything is ready for an upload: registers the app's identifier if it is not there yet
 and checks that the app record exists. Uses only python and openssl. Prints no keys, names or addresses.
-Environment: ASC_KEY_ID, ASC_ISSUER_ID, KEY_FILE (path of the .p8). Argument: the bundle identifier."""
-import base64, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+Environment: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (text of the .p8), KEY_FILE (where to write the key).
+Arguments: the bundle identifier, and "register" to stop after the identifier."""
+import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.appstoreconnect.apple.com/v1/"
 b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=")
 
 
-def token():
+def secret(name):
+    return re.sub(r"\s", "", os.environ.get(name, ""))
+
+
+def look():
+    """Is every secret of the right kind? Says which one looks wrong and what lies there instead, never the value."""
+    def kind(v):
+        if "PRIVATEKEY" in v: return "the text of a .p8 file"
+        if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", v): return "an Issuer ID"
+        if re.fullmatch(r"[A-Z0-9]{10}", v): return "a Key ID or a Team ID"
+        return "something else (%d characters)" % len(v) if v else "nothing"
+    need = {"APPLE_TEAM_ID": "a Key ID or a Team ID", "ASC_KEY_ID": "a Key ID or a Team ID",
+            "ASC_ISSUER_ID": "an Issuer ID", "ASC_KEY_P8": "the text of a .p8 file"}
+    bad = [(n, kind(secret(n))) for n, k in need.items() if kind(secret(n)) != k]
+    for n, k in bad:
+        print("::error::%s holds %s" % (n, k))
+    if bad:
+        sys.exit(2)
+    if secret("APPLE_TEAM_ID") == secret("ASC_KEY_ID"):
+        sys.exit("::error::APPLE_TEAM_ID and ASC_KEY_ID hold the same value")
+    # A phone may lose the line breaks of the file: they are put back.
+    body = re.search(r"-----BEGINPRIVATEKEY-----(.+?)-----ENDPRIVATEKEY-----", secret("ASC_KEY_P8"))
+    if not body:
+        sys.exit("::error::ASC_KEY_P8 is not whole: the BEGIN or END line is missing")
+    with open(os.open(os.environ["KEY_FILE"], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write("-----BEGIN PRIVATE KEY-----\n" + "\n".join(re.findall(".{1,64}", body[1])) + "\n-----END PRIVATE KEY-----\n")
+
+
+def accepted(t):
+    req = urllib.request.Request(API + "bundleIds?limit=1", None, {"Authorization": "Bearer " + t})
+    try:
+        urllib.request.urlopen(req, timeout=60).close()
+        return True
+    except urllib.error.HTTPError as e:
+        return e.code != 401
+
+
+def token(kid=None):
     now = int(time.time())
-    head = {"alg": "ES256", "kid": os.environ["ASC_KEY_ID"].strip(), "typ": "JWT"}
-    body = {"iss": os.environ["ASC_ISSUER_ID"].strip(), "iat": now - 30, "exp": now + 600, "aud": "appstoreconnect-v1"}
+    head = {"alg": "ES256", "kid": kid or secret("ASC_KEY_ID"), "typ": "JWT"}
+    body = {"iss": secret("ASC_ISSUER_ID"), "iat": now - 30, "exp": now + 600, "aud": "appstoreconnect-v1"}
     text = b64(json.dumps(head).encode()) + b"." + b64(json.dumps(body).encode())
     r = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.environ["KEY_FILE"]], input=text, capture_output=True)
     if r.returncode:
-        sys.exit("::error::ASC_KEY_P8 is not a valid key: paste the whole .p8 file, with the BEGIN and END lines")
+        sys.exit("::error::ASC_KEY_P8 is not a valid key: a part of the .p8 text is missing")
     der, out, at = r.stdout, b"", 2  # SEQUENCE { INTEGER r, INTEGER s } -> r | s, 32 bytes each
     for _ in range(2):
         n = der[at + 1]
@@ -43,11 +81,23 @@ def call(path, data=None):
 
 if __name__ == "__main__":
     bundle = sys.argv[1]
+    look()
     TOKEN = token()
+    if not accepted(TOKEN):
+        if accepted(token(secret("APPLE_TEAM_ID"))):
+            sys.exit("::error::ASC_KEY_ID and APPLE_TEAM_ID are swapped")
+        sys.exit("::error::Apple does not accept the key: ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 do not belong together, or the key is not active")
     q = urllib.parse.urlencode({"filter[identifier]": bundle, "limit": 200})
-    if not any(x["attributes"]["identifier"] == bundle for x in call("bundleIds?" + q)["data"]):
-        call("bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": "NextView", "platform": "IOS"}}})
+    mine = [x for x in call("bundleIds?" + q)["data"] if x["attributes"]["identifier"] == bundle]
+    if not mine:
+        mine = [call("bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": "NextView", "platform": "IOS"}}})["data"]]
         print("The identifier was registered.")
+    seed = mine[0]["attributes"].get("seedId")
+    if seed and seed != secret("APPLE_TEAM_ID"):
+        sys.exit("::error::APPLE_TEAM_ID is not the team of this key")
+    print("The four secrets are right, the identifier is registered.")
+    if sys.argv[2:] == ["register"]:
+        sys.exit(0)
     q = urllib.parse.urlencode({"filter[bundleId]": bundle})
     if not any(x["attributes"]["bundleId"] == bundle for x in call("apps?" + q)["data"]):
         sys.exit("::error::There is no app record yet: App Store Connect > Apps > + > New App, bundle ID " + bundle)

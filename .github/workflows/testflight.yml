@@ -5,11 +5,30 @@ on:
   workflow_dispatch:
     inputs:
       mac: { description: 'Runner', type: choice, options: [macos-26, macos-15], default: macos-26 }
+      only_check: { description: 'Only check the secrets and register the identifier', type: boolean, default: false }
 permissions:
   contents: read
 concurrency: testflight
 jobs:
+  check: # быстро и без Mac: подходят ли ключи, есть ли у Apple имя приложения
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          MODE: ${{ inputs.only_check && 'register' || '' }}
+        run: |
+          export KEY_FILE="$RUNNER_TEMP/key.p8"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          python3 tools/asc.py app.nextview.ios $MODE
   testflight:
+    needs: check
+    if: ${{ !inputs.only_check }}
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 45
     env:

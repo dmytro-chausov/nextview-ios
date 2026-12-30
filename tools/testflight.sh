@@ -13,9 +13,8 @@ iss=$(printf %s "$ASC_ISSUER_ID" | tr -d '[:space:]')
 work=$(mktemp -d "$RUNNER_TEMP/sign.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export KEY_FILE="$work/key.p8"
-printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$KEY_FILE"
-unset ASC_KEY_P8
 python3 tools/asc.py "$BUNDLE"
+unset ASC_KEY_P8
 
 # The archive has no signature. A local one tells the export which rights the app needs (without its own
 # identifier TestFlight refuses it and the Keychain does not work).
