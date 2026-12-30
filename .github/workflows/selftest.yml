@@ -30,5 +30,5 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app"
-          perl -e "alarm 150; exec @ARGV" xcrun simctl launch --console-pty "$UDID" app.nextview.ios -nvselftest "http://127.0.0.1:8099/media/test.mkv" || true
+          perl -e "alarm 150; exec @ARGV" xcrun simctl launch --console-pty "$UDID" app.nextview.ios -nvselftest "http://127.0.0.1:8099/test.mkv" || true
           echo "--- http log"; tail -5 /tmp/http.log
