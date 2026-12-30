@@ -28,7 +28,7 @@ cat > "$work/rights.plist" <<X
 <key>keychain-access-groups</key><array><string>$team.$BUNDLE</string></array>
 </dict></plist>
 X
-for f in "$app"/Frameworks/*.framework; do codesign -f -s - "$f" 2>/dev/null; done
+for f in "$app"/Frameworks/*.framework; do if [ -e "$f" ]; then codesign -f -s - "$f" 2>/dev/null; fi; done
 codesign -f -s - --entitlements "$work/rights.plist" "$app" 2>/dev/null
 
 run() { # destination

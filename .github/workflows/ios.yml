@@ -16,8 +16,7 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen
-          pod install
-          xcodebuild -quiet -workspace NextView.xcworkspace -scheme NextView -configuration Release -sdk iphoneos -destination generic/platform=iOS \
+          xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Release -sdk iphoneos -destination generic/platform=iOS \
             -derivedDataPath "$RUNNER_TEMP/xcode" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
       - name: IPA
         env: { GH_TOKEN: "${{ github.token }}" }

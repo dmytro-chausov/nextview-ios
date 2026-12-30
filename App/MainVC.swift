@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.3.12"
+let appVersion = "0.4.0"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -326,7 +326,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         let initJson = "{\"bright\":\(brightPct()),\"vol\":\(Int((ses.outputVolume * 100).rounded())),\"version\":\"\(appVersion)\",\"player\":\(ownPlayer ? "true" : "false")}"
         let uc = web.configuration.userContentController
         uc.removeAllUserScripts()
-        // The door is always there (home, brightness, AirPlay button); the app's own player (VLC) only when it is switched on.
+        // The door is always there (home, brightness, AirPlay button); the app's own player (mpv) only when it is switched on.
         uc.addUserScript(WKUserScript(source: Shims.page.replacingOccurrences(of: "__NV_INIT__", with: initJson), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         uc.addUserScript(WKUserScript(source: Shims.voice, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if ownPlayer { uc.addUserScript(WKUserScript(source: Shims.clock, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }

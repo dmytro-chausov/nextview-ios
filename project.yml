@@ -2,12 +2,17 @@ name: NextView
 options:
   bundleIdPrefix: app.nextview
   deploymentTarget: { iOS: "16.0" }
+packages:
+  MPVKit: { url: https://github.com/mpvkit/MPVKit, exactVersion: 1.1.1 }
 targets:
   NextView:
     type: application
     platform: iOS
     sources:
       - App
+    dependencies:
+      - package: MPVKit
+        product: MPVKit
     info:
       path: App/Info.plist
       properties:
@@ -28,7 +33,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nextview.ios
         PRODUCT_NAME: NextView
-        MARKETING_VERSION: "0.3.12"
+        MARKETING_VERSION: "0.4.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"

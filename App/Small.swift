@@ -2,7 +2,7 @@ import AVKit
 
 /// The small window (picture in picture). iOS gives it only to its own player, so the film goes over to that one at the same
 /// second; it can play the lists of pieces the server makes, not a raw MKV. After the window it stays in the page's place,
-/// until another size or sound track is picked: then VLC takes the film back.
+/// until another size or sound track is picked: then mpv takes the film back.
 final class Small: NSObject, AVPictureInPictureControllerDelegate {
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
@@ -16,7 +16,7 @@ final class Small: NSObject, AVPictureInPictureControllerDelegate {
     private var obs: NSKeyValueObservation?
     private var ends: [NSObjectProtocol] = []
     private var restored = false, gone = false
-    private(set) var on = false          // it plays the film (VLC waits silently)
+    private(set) var on = false          // it plays the film (mpv waits silently)
     private(set) var ready = false       // it stands at the asked second
     private(set) var target = 0.0
     var speed: Float = 1

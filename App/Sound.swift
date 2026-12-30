@@ -1,7 +1,7 @@
 import AVFoundation
 
-/// The sound of the iPhone, shared by the film (VLC, in this app) and the voices of a room (the page, WebKit).
-/// VLC asks for the sound for itself alone and gives it back whenever one of its players stops: that would silence the
+/// The sound of the iPhone, shared by the film (mpv, in this app) and the voices of a room (the page, WebKit).
+/// mpv asks for the sound for itself alone and gives it back whenever one of its players stops: that would silence the
 /// microphone and the friends. While a room talks the film only joins in; its requests are answered accordingly.
 enum Sound {
     private static let lock = NSLock()

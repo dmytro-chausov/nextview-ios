@@ -1,5 +1,5 @@
 name: selftest
-# Plays an MKV (HEVC + AC3) over HTTP in the iOS simulator with the app's own player (VLC) and prints what happened.
+# Plays an MKV (HEVC + AC3) over HTTP in the iOS simulator with the app's own player (mpv) and prints what happened.
 on: workflow_dispatch
 permissions:
   contents: write
@@ -25,8 +25,7 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen
-          pod install
-          xcodebuild -quiet -workspace NextView.xcworkspace -scheme NextView -configuration Debug -sdk iphonesimulator \
+          xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build
       - name: Run in simulator
         run: |

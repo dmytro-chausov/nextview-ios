@@ -3,7 +3,8 @@ import Network
 
 /// A tiny web server inside the app (127.0.0.1) that hands the player the film of OUR OWN server with the person's session:
 /// the player asks here, this adds the Cookie of the signed-in page and fetches from the server. Playlists (.m3u8) are
-/// rewritten so that the pieces come through here too. Other hosts (a CDN, say) get no cookie and are not touched.
+/// rewritten so that the pieces come through here too. Other hosts (a CDN, say) come through here too, without the cookie:
+/// iOS checks their certificates, mpv would not.
 /// The first answer 401/403 is passed on at once and reported (no endless retries against the server's protection).
 /// The size of the picture picked on the page: height and kbit/s (0 = the player chooses, not above `top`).
 struct FilmSize: Equatable { var h = 0, kbps = 0, top = 0 }
@@ -129,11 +130,11 @@ final class AuthProxy: NSObject {
 
     func reset() { q.sync { map.removeAll(); starts.removeAll() } }
 
-    /// The address the player should use for `url` (the url itself when it is not ours or the proxy is not running).
+    /// The address the player should use for `url` (the url itself when the proxy is not running).
     /// `aid`: which sound track of a list with several (1 = the first, 0 = as it is); `root`: the film's list this one belongs to.
     func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, root: String? = nil, budget: Int = 0, until: Double = 0, owner: String? = nil) -> URL {
         start()
-        guard port != 0, let h = url.host?.lowercased(), hosts.contains(h), ["http", "https"].contains(url.scheme ?? "") else { return url }
+        guard port != 0, url.host != nil, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return url }
         return q.sync {
             counter += 1
             let id = String(counter)
@@ -244,7 +245,7 @@ final class AuthProxy: NSObject {
         c.send(content: Data("HTTP/1.1 \(code) x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
     }
 
-    /// Playlist: every address of our own host goes through here, the others stay as they are.
+    /// Playlist: every address in it goes through here.
     fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, root: String, budget: Int, owner: String) -> Data {
         guard var text = String(data: body, encoding: .utf8) else { return body }
         if let z = size {
