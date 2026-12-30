@@ -627,10 +627,15 @@ final class Film: NSObject {
 
     @objc private func tick() {
         guard let p = player else { return }
+        // The screen stays lit while the film runs; paused for a minute, the phone may switch it off again.
+        let lit = asleepAt == nil && (wantPlay || Date().timeIntervalSince(max(toldAt, opened)) < 60)
+        if UIApplication.shared.isIdleTimerDisabled != lit { UIApplication.shared.isIdleTimerDisabled = lit }
         if asleepAt != nil {
             if Date().timeIntervalSince(tickedAt) > 3 { slept = true } // iOS had stopped the app: awake() opens the film anew
             tickedAt = Date()
             if slept { return }
+            ticks += 1
+            if ticks % 4 != 0 { return } // nobody looks: once a second is enough
         }
         let size = p.size
         let pos = position(p)
