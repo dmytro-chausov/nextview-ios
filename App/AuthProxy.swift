@@ -34,12 +34,14 @@ final class AuthProxy: NSObject {
         let sem = DispatchSemaphore(value: 0)
         l.stateUpdateHandler = { [weak self, weak l] st in
             if case .ready = st, let p = l?.port?.rawValue { self?.port = p; sem.signal() }
-            if case .failed = st { sem.signal() }
+            if case .failed = st { // iOS takes the socket away from a sleeping app: a new one is made for the next film
+                l?.cancel(); self?.port = 0; self?.listener = nil; sem.signal()
+            }
         }
         l.newConnectionHandler = { [weak self] c in self?.accept(c) }
+        listener = l
         l.start(queue: q)
         _ = sem.wait(timeout: .now() + 2)
-        listener = l
     }
 
     func reset() { q.sync { map.removeAll(); counter = 0 } }
@@ -141,6 +143,9 @@ final class AuthProxy: NSObject {
         let proxy: AuthProxy, conn: NWConnection, url: URL, headOnly: Bool
         var task: URLSessionDataTask?
         var isList = false, body = Data(), type = "", status = 200, closed = false
+        // The player reads slower than the network brings: at most a few megabytes wait in memory, then the server waits.
+        private let lock = NSLock()
+        private var waiting = 0, held = false
         init(proxy: AuthProxy, conn: NWConnection, url: URL, head: Bool) { self.proxy = proxy; self.conn = conn; self.url = url; headOnly = head }
 
         func start(session: URLSession, request: URLRequest) {
@@ -173,7 +178,17 @@ final class AuthProxy: NSObject {
 
         func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
             if closed { return }
-            if isList { body.append(data) } else { conn.send(content: data, completion: .contentProcessed { [weak self] e in if e != nil { self?.cancel() } }) }
+            if isList { body.append(data) } else { 
+                let n = data.count
+                lock.lock(); waiting += n; if waiting > 6_000_000 && !held { held = true; dataTask.suspend() }; lock.unlock()
+                conn.send(content: data, completion: .contentProcessed { [weak self] e in
+                    guard let self = self else { return }
+                    self.lock.lock(); self.waiting -= n
+                    if self.held && self.waiting < 2_000_000 { self.held = false; dataTask.resume() }
+                    self.lock.unlock()
+                    if e != nil { self.cancel() }
+                })
+            }
         }
 
         func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
