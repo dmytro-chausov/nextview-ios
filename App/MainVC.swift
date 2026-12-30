@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.3.5"
+let appVersion = "0.3.6"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -46,7 +46,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let glow = UIView()
     private let film = Film()
     private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
-    private let menuHandle = UIButton(type: .system)
+    private let strip = TopStrip()
+    private var stripShown: NSLayoutConstraint!, stripGone: NSLayoutConstraint!
+    private var filmSeen = Date.distantPast
     private let routePicker = AVRoutePickerView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
     private var lastAuto: [String: Date] = [:]
     private var pageFull = false
@@ -109,13 +111,25 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         setup = WKWebView(frame: .zero, configuration: cfg2)
         style(setup, clear: false)
 
+        // The strip on top: home, logo and name, more. Every page and the film start under it.
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.isHidden = true
+        view.addSubview(strip)
+        stripShown = strip.heightAnchor.constraint(equalToConstant: TopStrip.height)
+        stripGone = strip.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            stripGone,
+        ])
         for v in [filmHost, dim, glow, web!, setup!] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
             NSLayoutConstraint.activate([
                 v.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-                v.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+                v.topAnchor.constraint(equalTo: strip.bottomAnchor),
                 v.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             ])
         }
@@ -153,28 +167,16 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         edge.edges = .right
         view.addGestureRecognizer(edge)
 
-        // An ordinary Home button wherever the server's pages are open (not while a film plays).
-        var cfgBtn = UIButton.Configuration.filled()
-        cfgBtn.image = UIImage(systemName: "house.fill")
-        cfgBtn.cornerStyle = .capsule
-        cfgBtn.baseBackgroundColor = UIColor(red: 0.18, green: 0.10, blue: 0.40, alpha: 0.92)
-        cfgBtn.baseForegroundColor = .white
-        cfgBtn.title = tr("home")
-        cfgBtn.imagePadding = 6
-        cfgBtn.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 16)
-        menuHandle.configuration = cfgBtn
-        menuHandle.translatesAutoresizingMaskIntoConstraints = false
-        menuHandle.addTarget(self, action: #selector(goHome), for: .touchUpInside)
-        menuHandle.isHidden = true
-        view.addSubview(menuHandle)
-        NSLayoutConstraint.activate([
-            menuHandle.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            menuHandle.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
-        ])
-        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-            self.menuHandle.isHidden = self.showingSetup || self.pageFull || self.film.shown
-        }
+        strip.home.addTarget(self, action: #selector(goHome), for: .touchUpInside)
+        strip.home.accessibilityLabel = tr("home")
+        strip.more.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self = self else { done([]); return }
+            var l: [UIMenuElement] = []
+            if !self.server.isEmpty { l.append(UIAction(title: self.tr("library"), image: UIImage(systemName: "play.rectangle.on.rectangle")) { _ in self.openLibrary() }) }
+            l.append(UIAction(title: self.tr("reload"), image: UIImage(systemName: "arrow.clockwise")) { _ in self.web.reload() })
+            done(l)
+        }])
+        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.stripLook() }
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
 
         if server.isEmpty || CommandLine.arguments.contains("-nvhome") { showSetup() }
@@ -199,6 +201,16 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     @objc private func goHome() { showSetup() }
 
+    /// The strip stands over the server's pages only; it goes away for a film and comes back a little after it,
+    /// so that a short change of the player does not move the page.
+    private func stripLook() {
+        if film.shown { filmSeen = Date() }
+        let on = !(showingSetup || pageFull || Date().timeIntervalSince(filmSeen) < 1.5)
+        if on == !strip.isHidden { return }
+        strip.isHidden = !on
+        if on { stripGone.isActive = false; stripShown.isActive = true } else { stripShown.isActive = false; stripGone.isActive = true }
+    }
+
     private func style(_ w: WKWebView, clear: Bool) {
         w.navigationDelegate = self
         w.uiDelegate = self
@@ -217,6 +229,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     // MARK: status bar, rotation
 
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent } // the place around the pages is always dark
     override var prefersStatusBarHidden: Bool { pageFull }
     override var prefersHomeIndicatorAutoHidden: Bool { pageFull }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { pageFull ? .landscape : .allButUpsideDown }
@@ -224,6 +237,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func setFull(_ on: Bool) {
         if pageFull == on { return }
         pageFull = on
+        stripLook()
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -238,6 +252,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         showingSetup = true
         film.drop(); film.rect("")
         setFull(false); resetBright()
+        stripLook()
         setup.isHidden = false
         web.isHidden = true
         web.load(URLRequest(url: URL(string: "about:blank")!))
@@ -257,6 +272,8 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     private func showWeb() {
         showingSetup = false
+        filmSeen = .distantPast
+        stripLook()
         setup.isHidden = true
         web.isHidden = false
     }
