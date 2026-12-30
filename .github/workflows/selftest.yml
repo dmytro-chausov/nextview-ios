@@ -35,6 +35,17 @@ jobs:
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app"
           run() { echo "=== $1"; perl -e 'alarm 100; exec @ARGV' xcrun simctl launch --console-pty "$UDID" app.nextview.ios -nvselftest "$2" $3 $4 $5 $6 || true; }
           run "MKV with the session cookie, start at 20 s" "http://127.0.0.1:8099/test.mkv" -nvcookie "nvsession=ok" -nvstart
-          run "HLS (playlist + pieces) with the cookie" "http://127.0.0.1:8099/master.m3u8" -nvcookie "nvsession=ok"
+          run "HLS (playlist + pieces) with the cookie" "http://127.0.0.1:8099/master.m3u8" -nvcookie "nvsession=ok" -nvprobe
           run "MKV WITHOUT the session (must fail fast, not retry)" "http://127.0.0.1:8099/test.mkv"
+          echo "=== screens"
+          mkdir -p shots
+          xcrun simctl terminate "$UDID" app.nextview.ios || true
+          xcrun simctl launch "$UDID" app.nextview.ios -server http://127.0.0.1:8099 >/dev/null; sleep 6
+          xcrun simctl io "$UDID" screenshot shots/1-home-not-signed-in.png
+          xcrun simctl terminate "$UDID" app.nextview.ios || true
+          xcrun simctl launch "$UDID" app.nextview.ios -server http://127.0.0.1:8099 -nvlibrary >/dev/null; sleep 6
+          xcrun simctl io "$UDID" screenshot shots/2-page-with-home-button.png
           echo "--- server log (requests, cookie seen)"; sort /tmp/http.log | uniq -c | sort -rn | head -15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots/ }

@@ -6,6 +6,9 @@ class H(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=ROOT, **k)
     def do_GET(self):
         sys.stderr.write("REQ %s cookie=%s range=%s\n" % (self.path, self.headers.get("Cookie"), self.headers.get("Range")))
+        if self.path.startswith("/index.php"):
+            html = b"<html><head><meta name=viewport content='width=device-width,initial-scale=1'></head><body style='background:#101018;color:#eee;font-family:-apple-system'><h2 style='padding:40px 20px'>Nextcloud login page (test)</h2><p style='padding:0 20px'>Log in\u2026</p></body></html>"
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(html))); self.end_headers(); self.wfile.write(html); return
         if "nvsession=ok" not in (self.headers.get("Cookie") or ""):
             self.send_response(401); self.send_header("Content-Length", "0"); self.end_headers(); return
         path = self.translate_path(self.path.split("?")[0])

@@ -44,7 +44,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let glow = UIView()
     private let film = Film()
     private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
-    private let menuHandle = UIButton(type: .custom)
+    private let menuHandle = UIButton(type: .system)
     private let routePicker = AVRoutePickerView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
     private var pageFull = false
     private var showingSetup = true
@@ -144,22 +144,51 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         edge.edges = .right
         view.addGestureRecognizer(edge)
 
-        // A slim visible handle on the right edge: tap = the menu with "Home".
+        // An ordinary Home button wherever the server's pages are open (not while a film plays).
+        var cfgBtn = UIButton.Configuration.filled()
+        cfgBtn.image = UIImage(systemName: "house.fill")
+        cfgBtn.cornerStyle = .capsule
+        cfgBtn.baseBackgroundColor = UIColor(red: 0.18, green: 0.10, blue: 0.40, alpha: 0.92)
+        cfgBtn.baseForegroundColor = .white
+        cfgBtn.title = tr("home")
+        cfgBtn.imagePadding = 6
+        cfgBtn.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 16)
+        menuHandle.configuration = cfgBtn
         menuHandle.translatesAutoresizingMaskIntoConstraints = false
-        menuHandle.backgroundColor = UIColor(white: 1, alpha: 0.28)
-        menuHandle.layer.cornerRadius = 3
-        menuHandle.addTarget(self, action: #selector(showMenu), for: .touchUpInside)
+        menuHandle.addTarget(self, action: #selector(goHome), for: .touchUpInside)
+        menuHandle.isHidden = true
         view.addSubview(menuHandle)
         NSLayoutConstraint.activate([
-            menuHandle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -2),
-            menuHandle.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            menuHandle.widthAnchor.constraint(equalToConstant: 6),
-            menuHandle.heightAnchor.constraint(equalToConstant: 64),
+            menuHandle.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            menuHandle.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
+        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            self.menuHandle.isHidden = self.showingSetup || self.pageFull || self.film.shown
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
 
-        if server.isEmpty { showSetup() } else { openLibrary() }
+        if server.isEmpty || CommandLine.arguments.contains("-nvhome") { showSetup() }
+        else if CommandLine.arguments.contains("-nvlibrary") { openLibrary() }
+        else {
+            // Signed in: the library first. Not signed in: our own home screen (link field, rooms), never the login page by itself.
+            hasSession { [weak self] ok in if ok { self?.openLibrary() } else { self?.showSetup() } }
+        }
     }
+
+    /// Is there a signed-in Nextcloud session in the page's cookies?
+    private func hasSession(_ done: @escaping (Bool) -> Void) {
+        guard let host = URL(string: server)?.host?.lowercased() else { done(false); return }
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { all in
+            let ok = all.contains { c in
+                let dom = (c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain).lowercased()
+                return (host == dom || host.hasSuffix("." + dom)) && ["nc_username", "nc_token", "oc_sessionPassphrase"].contains(c.name)
+            }
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    @objc private func goHome() { showSetup() }
 
     private func style(_ w: WKWebView, clear: Bool) {
         w.navigationDelegate = self
@@ -186,7 +215,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func setFull(_ on: Bool) {
         if pageFull == on { return }
         pageFull = on
-        menuHandle.isHidden = on
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -417,7 +445,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         case "rect": film.rect((arg as? String) ?? "")
         case "full": setFull((arg as? Bool) ?? false)
         case "home":
-            if server.isEmpty { showSetup() } else { openLibrary() }
+            if server.isEmpty { showSetup() } else { hasSession { [weak self] ok in if ok { self?.openLibrary() } else { self?.showSetup() } } }
         case "bright": setBright((arg as? NSNumber)?.intValue ?? -2)
         case "cast":
             for s in routePicker.subviews { if let b = s as? UIButton { b.sendActions(for: .touchUpInside) } }
@@ -577,10 +605,22 @@ final class SelfTestVC: UIViewController {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "-nvcookie"), i + 1 < args.count { AuthProxy.shared.cookie = args[i + 1] }
         AuthProxy.shared.hosts = ["127.0.0.1"]
-        AuthProxy.shared.onAuthFailed = { [weak self] code, u in print("NVSELFTEST auth \(code) \(u)"); self?.last = "__nvDone auth \(code)" }
         film.play(["url": url, "id": 1, "title": "selftest", "start": args.contains("-nvstart") ? 20 : 0])
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.film.rect("{\"x\":0,\"y\":0,\"w\":300,\"h\":200,\"iw\":300}")
+        }
+        if args.contains("-nvprobe"), let u0 = URL(string: url) {
+            let w = AuthProxy.shared.wrap(u0)
+            print("NVSELFTEST probe \(w)")
+            URLSession.shared.dataTask(with: w) { d, r, e in
+                let txt = String(data: d ?? Data(), encoding: .utf8) ?? "(binary \(d?.count ?? 0))"
+                print("NVSELFTEST probe master status=\((r as? HTTPURLResponse)?.statusCode ?? -1) err=\(String(describing: e)) body=\(txt.prefix(500).replacingOccurrences(of: "\n", with: " / "))")
+                if let seg = txt.components(separatedBy: "\n").first(where: { $0.hasPrefix("http") }), let su = URL(string: seg) {
+                    URLSession.shared.dataTask(with: su) { d2, r2, e2 in
+                        print("NVSELFTEST probe segment status=\((r2 as? HTTPURLResponse)?.statusCode ?? -1) bytes=\(d2?.count ?? 0) err=\(String(describing: e2))")
+                    }.resume()
+                }
+            }.resume()
         }
         var n = 0
         Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] t in
