@@ -111,6 +111,18 @@ enum Shims {
     })();
     """#
 
+    /// Tells the app whether the page has a talk open (voices of a room), so that the film's sound and the voices go together.
+    static let voice = #"""
+    (function(){
+    var R=window.RTCPeerConnection;if(!R||window.__nvVoice)return;window.__nvVoice=1;
+    var open=new Set(),last=false,t=0;
+    function tell(){var on=open.size>0;clearTimeout(t);t=setTimeout(function(){if(on===last)return;last=on;try{window.webkit.messageHandlers.nv.postMessage({m:'voice',d:on})}catch(e){}},on?0:2000)}
+    var P=new Proxy(R,{construct:function(T,a,n){var pc=Reflect.construct(T,a,n===P?T:n),close=pc.close;open.add(pc);tell();
+      pc.close=function(){open.delete(pc);tell();return close.apply(pc,arguments)};return pc}});
+    window.RTCPeerConnection=P;
+    })();
+    """#
+
     /// The door of the first screen (home.html). __NV_DATA__ is replaced by what the screen shows.
     static let home = #"""
     window.NVHome=(function(){

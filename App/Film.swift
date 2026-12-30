@@ -278,7 +278,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
             let gap = n.target - pos
             if gap < -0.3 { again(n, lead: min(14, n.lead + 4)); return } // the film has gone past
             if gap > 0.15 * Double(speed) { return }                      // the film comes nearer
-            Film.keepSound(6)
+            Sound.keep(6)
             n.p.audio?.volume = 0
             n.p.play()
             n.p.rate = speed
@@ -303,7 +303,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         n.p.rate = speed * Float(gap > 0 ? 1 - k : 1 + k)
         n.fixing = true
         n.look = now.addingTimeInterval(abs(gap) / k / Double(speed))
-        Film.keepSound(6)
+        Sound.keep(6)
     }
 
     /// The new one is loaded again, at a place that suits.
@@ -320,7 +320,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         guard let old = player, let oldSurface = surface else { return }
         nextTimer?.invalidate(); nextTimer = nil
         next = nil
-        Film.keepSound(4)
+        Sound.keep(4)
         view.bringSubviewToFront(n.surface)
         old.delegate = nil
         old.audio?.volume = 0
@@ -357,7 +357,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         nextTimer?.invalidate(); nextTimer = nil
         guard let n = next else { return }
         next = nil
-        if player != nil { Film.keepSound(2) }
+        if player != nil { Sound.keep(2) }
         close(n.p, n.surface)
     }
 
@@ -384,29 +384,6 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         if aid <= ids.count && p.currentAudioTrackIndex != ids[aid - 1] && canNext() { nextOpen(curUrl, aid); return }
         wantAid = aid; aidDone = false
         applyTracks()
-    }
-
-    // VLC switches the sound of the whole app off when one of its players stops. While two of them change places that would
-    // silence the one that goes on, so for these few seconds such a request is answered "done" and nothing happens.
-    private static var soundUntil = Date.distantPast
-    private static let soundLock = NSLock()
-    private static var hooked = false
-    private static func keepSound(_ seconds: Double) {
-        soundLock.lock(); soundUntil = max(soundUntil, Date().addingTimeInterval(seconds)); soundLock.unlock()
-        if hooked { return }
-        hooked = true
-        let sel = NSSelectorFromString("setActive:withOptions:error:")
-        guard let m = class_getInstanceMethod(AVAudioSession.self, sel) else { return }
-        typealias Fn = @convention(c) (AnyObject, Selector, ObjCBool, UInt, UnsafeMutableRawPointer?) -> ObjCBool
-        let orig = unsafeBitCast(method_getImplementation(m), to: Fn.self)
-        let block: @convention(block) (AnyObject, ObjCBool, UInt, UnsafeMutableRawPointer?) -> ObjCBool = { me, on, options, err in
-            if !on.boolValue {
-                soundLock.lock(); let keep = Date() < soundUntil; soundLock.unlock()
-                if keep { return true }
-            }
-            return orig(me, sel, on, options, err)
-        }
-        method_setImplementation(m, imp_implementationWithBlock(block))
     }
 
     private func setPause(_ pause: Bool) {

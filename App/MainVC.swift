@@ -4,12 +4,13 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.3.4"
+let appVersion = "0.3.5"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        Sound.hook()
         // Sound with the silent switch on, and keeps playing with the screen off.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -38,6 +39,7 @@ private func roomKey(_ link: String) -> String {
 final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private let d = UserDefaults.standard
     private var web: WKWebView!
+    private var micObs: NSKeyValueObservation?
     private var setup: WKWebView!
     private let filmHost = UIView()
     private let dim = UIView()
@@ -130,6 +132,12 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         film.onLook = { [weak self] in self?.look() }
         film.hostBounds = { [weak self] in self?.filmHost.bounds ?? .zero }
         film.userAgent = (web.value(forKey: "userAgent") as? String) ?? ""
+
+        // The microphone of a room is on or off: the film's sound makes room for it.
+        micObs = web.observe(\.microphoneCaptureState, options: [.new]) { w, _ in
+            let on = w.microphoneCaptureState != .none
+            DispatchQueue.main.async { Sound.room(mic: on) }
+        }
 
         volumeView.alpha = 0.01
         view.addSubview(volumeView)
@@ -279,6 +287,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         uc.removeAllUserScripts()
         // The door is always there (home, brightness, AirPlay button); the app's own player (VLC) only when it is switched on.
         uc.addUserScript(WKUserScript(source: Shims.page.replacingOccurrences(of: "__NV_INIT__", with: initJson), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        uc.addUserScript(WKUserScript(source: Shims.voice, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if ownPlayer { uc.addUserScript(WKUserScript(source: Shims.clock, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
         uc.addUserScript(WKUserScript(source: Shims.cred, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
@@ -468,6 +477,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                     self.js("(function(a){window.__nvFill&&window.__nvFill(a[0],a[1],a[2])})(\(js))")
                 }
             }
+        case "voice": Sound.room(voice: (arg as? Bool) ?? false)
         case "stop": film.stop()
         case "rect": film.rect((arg as? String) ?? "")
         case "full": setFull((arg as? Bool) ?? false)
@@ -560,6 +570,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard w === web else { return }
         // Another page: its film is over, and so is its place on the screen.
+        Sound.room(voice: false)
         film.drop(); film.rect("")
         setFull(false); resetBright()
         look()

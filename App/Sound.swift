@@ -1,0 +1,83 @@
+import AVFoundation
+
+/// The sound of the iPhone, shared by the film (VLC, in this app) and the voices of a room (the page, WebKit).
+/// VLC asks for the sound for itself alone and gives it back whenever one of its players stops: that would silence the
+/// microphone and the friends. While a room talks the film only joins in; its requests are answered accordingly.
+enum Sound {
+    private static let lock = NSLock()
+    private static var holdUntil = Date.distantPast
+    private static var voice = false, mic = false, hooked = false
+
+    typealias Active = @convention(c) (AnyObject, Selector, ObjCBool, UInt, UnsafeMutableRawPointer?) -> ObjCBool
+    typealias Whole = @convention(c) (AnyObject, Selector, NSString, NSString, UInt, UInt, UnsafeMutableRawPointer?) -> ObjCBool
+    typealias Plain = @convention(c) (AnyObject, Selector, NSString, UnsafeMutableRawPointer?) -> ObjCBool
+    private static let wholeSel = NSSelectorFromString("setCategory:mode:routeSharingPolicy:options:error:")
+    private static var whole: Whole?
+
+    private static func state() -> (voice: Bool, mic: Bool, hold: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        return (voice || mic, mic, Date() < holdUntil)
+    }
+
+    /// What the app asks of iOS while a room talks: with a microphone also recording; aloud, not into the earpiece.
+    private static func together(_ me: AnyObject, _ mic: Bool, _ err: UnsafeMutableRawPointer?) -> ObjCBool {
+        guard let f = whole else { return false }
+        let o: AVAudioSession.CategoryOptions = mic ? [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP] : [.mixWithOthers]
+        let c: AVAudioSession.Category = mic ? .playAndRecord : .playback
+        return f(me, wholeSel, c.rawValue as NSString, AVAudioSession.Mode.default.rawValue as NSString, 0, o.rawValue, err)
+    }
+
+    /// Once, before the first film.
+    static func hook() {
+        if hooked { return }
+        hooked = true
+        let cls: AnyClass = AVAudioSession.self
+        let activeSel = NSSelectorFromString("setActive:withOptions:error:")
+        if let m = class_getInstanceMethod(cls, activeSel) {
+            let orig = unsafeBitCast(method_getImplementation(m), to: Active.self)
+            let b: @convention(block) (AnyObject, ObjCBool, UInt, UnsafeMutableRawPointer?) -> ObjCBool = { me, on, options, err in
+                if !on.boolValue { let s = state(); if s.voice || s.hold { return true } }
+                return orig(me, activeSel, on, options, err)
+            }
+            method_setImplementation(m, imp_implementationWithBlock(b))
+        }
+        if let m = class_getInstanceMethod(cls, wholeSel) {
+            let orig = unsafeBitCast(method_getImplementation(m), to: Whole.self)
+            whole = orig
+            let b: @convention(block) (AnyObject, NSString, NSString, UInt, UInt, UnsafeMutableRawPointer?) -> ObjCBool = { me, c, mode, policy, options, err in
+                let s = state()
+                return s.voice ? together(me, s.mic, err) : orig(me, wholeSel, c, mode, policy, options, err)
+            }
+            method_setImplementation(m, imp_implementationWithBlock(b))
+        }
+        let plainSel = NSSelectorFromString("setCategory:error:")
+        if let m = class_getInstanceMethod(cls, plainSel) {
+            let orig = unsafeBitCast(method_getImplementation(m), to: Plain.self)
+            let b: @convention(block) (AnyObject, NSString, UnsafeMutableRawPointer?) -> ObjCBool = { me, c, err in
+                let s = state()
+                return s.voice && whole != nil ? together(me, s.mic, err) : orig(me, plainSel, c, err)
+            }
+            method_setImplementation(m, imp_implementationWithBlock(b))
+        }
+    }
+
+    /// While two players of the app change places nobody may switch the sound off.
+    static func keep(_ seconds: Double) {
+        lock.lock(); holdUntil = max(holdUntil, Date().addingTimeInterval(seconds)); lock.unlock()
+    }
+
+    /// The page: a talk with others is open / the microphone is on. nil = as it was.
+    static func room(voice v: Bool? = nil, mic m: Bool? = nil) {
+        lock.lock()
+        let before = (voice || mic, mic)
+        if let v = v { voice = v }
+        if let m = m { mic = m }
+        let after = (voice || mic, mic)
+        lock.unlock()
+        if before == after { return }
+        let s = AVAudioSession.sharedInstance()
+        // (with a talk open the hook turns this into "join in")
+        try? s.setCategory(.playback, mode: .moviePlayback, policy: .default, options: [])
+        try? s.setActive(true)
+    }
+}
