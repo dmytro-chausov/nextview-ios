@@ -14,7 +14,7 @@ jobs:
           brew install xcodegen
           xcodegen
           pod install
-          find Pods -name 'VLCLibrary.h' -o -name 'VLCLogging.h' -o -name 'VLCConsoleLogger.h' -o -name 'VLCMediaPlayer.h' | head -8 | while read f; do echo "== $f"; grep -n -i 'logg\|debugLog\|VLCMediaPlayerState\|isMuted\|audioTrackIndexes' "$f" | head -30; done
+          sed -n 36,150p "$(find Pods -name VLCLogging.h | head -1)"
           xcodebuild -quiet -workspace NextView.xcworkspace -scheme NextView -configuration Release -sdk iphoneos -destination generic/platform=iOS \
             -derivedDataPath "$RUNNER_TEMP/xcode" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
       - name: IPA
