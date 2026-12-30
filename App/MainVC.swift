@@ -14,6 +14,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
         try? AVAudioSession.sharedInstance().setActive(true)
         let w = UIWindow(frame: UIScreen.main.bounds)
+        if let i = CommandLine.arguments.firstIndex(of: "-nvselftest"), i + 1 < CommandLine.arguments.count {
+            w.rootViewController = SelfTestVC(url: CommandLine.arguments[i + 1])
+            w.makeKeyAndVisible(); window = w
+            return true
+        }
         w.rootViewController = MainVC()
         w.makeKeyAndVisible()
         window = w
@@ -52,7 +57,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // MARK: settings
 
     private var server: String { get { d.string(forKey: "server") ?? "" } set { d.set(newValue, forKey: "server") } }
-    private var ownPlayer: Bool { get { d.object(forKey: "ownPlayer") as? Bool ?? false } set { d.set(newValue, forKey: "ownPlayer") } }
+    private var ownPlayer: Bool { get { d.object(forKey: "ownPlayer") as? Bool ?? true } set { d.set(newValue, forKey: "ownPlayer") } }
     private var rooms: [[String: Any]] {
         get {
             guard let s = d.string(forKey: "rooms"), let x = s.data(using: .utf8), let a = try? JSONSerialization.jsonObject(with: x) as? [[String: Any]] else { return [] }
@@ -538,4 +543,32 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
     init(_ t: WKScriptMessageHandler) { target = t }
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { target?.userContentController(c, didReceive: m) }
+}
+
+/// Build-machine test: plays one address with the app's own player and prints what happens (no page, no server).
+final class SelfTestVC: UIViewController {
+    private let film = Film()
+    private let url: String
+    private var last = ""
+    init(url: String) { self.url = url; super.init(nibName: nil, bundle: nil) }
+    required init?(coder: NSCoder) { fatalError() }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        view.addSubview(film.view)
+        film.webWidth = { 300 }
+        film.hostBounds = { CGRect(x: 0, y: 0, width: 300, height: 200) }
+        film.js = { [weak self] s in self?.last = s }
+        film.rect("{\"x\":0,\"y\":0,\"w\":300,\"h\":200,\"iw\":300}")
+        film.play(["url": url, "id": 1, "title": "selftest"])
+        var n = 0
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
+            guard let self = self else { return }
+            n += 1
+            print("NVSELFTEST t=\(n * 5)s \(self.film.debug())")
+            if self.last.contains("__nvDone") { print("NVSELFTEST done: \(self.last)") }
+            if n >= 7 { print("NVSELFTEST end"); fflush(stdout); exit(0) }
+            fflush(stdout)
+        }
+    }
 }

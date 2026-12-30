@@ -1,0 +1,34 @@
+name: selftest
+# Plays an MKV (HEVC + AC3) over HTTP in the iOS simulator with the app's own player (VLC) and prints what happened.
+on: workflow_dispatch
+jobs:
+  sim:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test film
+        run: |
+          brew install ffmpeg
+          mkdir -p media && cd media
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x800:rate=24 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 40 \
+            -c:v libx265 -preset ultrafast -b:v 3M -tag:v hvc1 -c:a ac3 -b:a 384k -ac 6 -pix_fmt yuv420p -f matroska test.mkv
+          ffprobe -v error -show_entries stream=codec_name,channels,width,height -of csv=p=0 test.mkv
+          ls -la test.mkv
+          (python3 -m http.server 8099 --bind 127.0.0.1 >/tmp/http.log 2>&1 &)
+      - name: Build for simulator
+        run: |
+          brew install xcodegen
+          xcodegen
+          pod install
+          xcodebuild -quiet -workspace NextView.xcworkspace -scheme NextView -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build
+      - name: Run in simulator
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "device $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app"
+          timeout 120 xcrun simctl launch --console-pty "$UDID" app.nextview.ios -nvselftest "http://127.0.0.1:8099/media/test.mkv" || true
+          echo "--- http log"; tail -5 /tmp/http.log
