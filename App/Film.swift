@@ -44,7 +44,7 @@ final class Film: NSObject {
     private var speed: Float = 1
     private var asked = FilmSize(), pageAuto = false // the page's size (on Auto: the highest one) and whether it stands on Auto
     private var level: FilmSize?                     // on Auto: the size the app has taken for this connection
-    private var changedAt = Date(), downAt = Date.distantPast, reopened: [Date] = [], asleepAt: Date?, ticks = 0, facts = "", tickedAt = Date(), slept = false, interrupted = false, resumeAfter = false
+    private var changedAt = Date(), downAt = Date.distantPast, reopened: [Date] = [], asleepAt: Date?, leftAt: Date?, ticks = 0, facts = "", tickedAt = Date(), slept = false, interrupted = false, resumeAfter = false
     private var want = FilmSize(), cur = FilmSize() // the size asked by the page, the size that plays
     private var sizeWork: DispatchWorkItem?
     private var toldAt = Date() // the last word about pause / play, and how often it had to be said again
@@ -560,6 +560,7 @@ final class Film: NSObject {
     // MARK: the app goes to sleep and comes back
 
     @objc private func asleep() {
+        leftAt = Date()
         guard let p = player else { return }
         asleepAt = Date(); tickedAt = Date(); slept = false
         nextDrop()
@@ -570,6 +571,9 @@ final class Film: NSObject {
 
     /// Back: when the app slept meanwhile, its connections are dead and the film is opened anew; else only the picture returns.
     @objc private func awake() {
+        // No film was on: iOS may have taken the little server's socket away meanwhile, the next film gets a new one.
+        if player == nil, let l = leftAt, Date().timeIntervalSince(l) > 3 { AuthProxy.shared.restart(); AuthProxy.shared.forgetSpeed() }
+        leftAt = nil
         guard let t = asleepAt else { return }
         asleepAt = nil
         guard let p = player else { return }
@@ -699,8 +703,24 @@ final class Film: NSObject {
         if let n = next, n.p === from { nextFailed(from.name + " " + from.state.rawValue); return }
         guard let p = player, p === from else { return }
         if p.state == .ended { end(false, "") }
+        else if p.state == .error && unreachable(p) { return }
         else if let a = p as? Apple { if a.state == .error { toMpv(a.why) } }
         else if p.state == .error { end(true, "mpv: " + MpvLog.shared.tail().replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\\", with: "/")) }
+    }
+
+    /// The player did not even reach the app's own little server (iOS took its socket away while the app slept): that says
+    /// nothing about the film. The server is started anew and the film opened again, in the same player.
+    private func unreachable(_ p: Engine) -> Bool {
+        let why = (p as? Apple)?.why ?? MpvLog.shared.tail()
+        guard AuthProxy.shared.deaf(p.url) || why.contains("(-1004)") || why.contains("Connection refused") else { return false }
+        reopened = reopened.filter { Date().timeIntervalSince($0) < 120 }
+        if reopened.count >= 4 { return false }
+        reopened.append(Date())
+        ev("the app's own server was gone: started anew")
+        AuthProxy.shared.restart()
+        open(curUrl, wantAid, position(p), !wantPlay)
+        tell()
+        return true
     }
 
     /// iOS' own player cannot play this list: mpv tries it.
