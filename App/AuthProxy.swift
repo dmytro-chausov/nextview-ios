@@ -19,7 +19,7 @@ final class AuthProxy: NSObject {
     private let q = DispatchQueue(label: "nv.proxy")
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
-    private struct Entry { let url: URL, size: FilmSize?, aid: Int, root: String, budget: Int, until: Double }
+    fileprivate struct Entry { let url: URL, size: FilmSize?, aid: Int, root: String, budget: Int, until: Double, owner: String }
     private var map: [String: Entry] = [:]
     private var starts: [String: [Double]] = [:] // the seconds where the pieces of the picture begin, by the id of the film's list
     private var ladders: [String: Ladder] = [:]
@@ -31,16 +31,67 @@ final class AuthProxy: NSObject {
     struct Level: Equatable { let h: Int, kbps: Int }
     struct Ladder { let all: [Level], chosen: Level }
     private var jobs: [ObjectIdentifier: Job] = [:]
-    // One session for every request: the connection to the server stays open, a piece does not wait for a new one.
-    private lazy var session: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
-        c.httpCookieStorage = nil
-        c.httpShouldSetCookies = false
-        c.timeoutIntervalForRequest = 30
-        c.waitsForConnectivity = false
-        return URLSession(configuration: c, delegate: router, delegateQueue: nil)
-    }()
-    private let router = Router()
+    /// Everything of the network happens here, one after another (never wait for this queue from `q`).
+    private let net = DispatchQueue(label: "nv.net")
+    private lazy var netOps: OperationQueue = { let o = OperationQueue(); o.maxConcurrentOperationCount = 1; o.underlyingQueue = net; return o }()
+    // Each player has connections of its own to the server (`owner` = the id of the address it was given): one that hangs or
+    // reads slowly does not hold up the others, and when the player goes, all it had asked for goes too.
+    private var lines: [String: Line] = [:]
+    private var owners = Set<String>(), heard = Set<String>()
+    private var repeats = 0, why = ""
+
+    private final class Line {
+        let session: URLSession, router = Router(), born = Date()
+        init(_ ops: OperationQueue) {
+            let c = URLSessionConfiguration.ephemeral
+            c.httpCookieStorage = nil
+            c.httpShouldSetCookies = false
+            c.timeoutIntervalForRequest = 30
+            c.waitsForConnectivity = false
+            session = URLSession(configuration: c, delegate: router, delegateQueue: ops)
+        }
+    }
+
+    /// The connections of this player; `after`: those made before that moment are given up. nil = the player is gone.
+    fileprivate func line(_ owner: String, after: Date?) -> (URLSession, (URLSessionTask, Job) -> Void)? {
+        q.sync {
+            guard owners.contains(owner) else { return nil }
+            if let l = lines[owner], after == nil || l.born > after! { return (l.session, l.router.add) }
+            lines[owner]?.session.finishTasksAndInvalidate()
+            let l = Line(netOps)
+            lines[owner] = l
+            return (l.session, l.router.add)
+        }
+    }
+
+    fileprivate func repeated(_ w: String) { q.async { self.repeats += 1; self.why = w } }
+
+    /// A player is gone: what it had asked for is dropped.
+    func forget(_ wrapped: URL?) {
+        guard let u = wrapped else { return }
+        let o = root(u)
+        if o.isEmpty { return }
+        q.async {
+            self.owners.remove(o); self.heard.remove(o)
+            self.lines.removeValue(forKey: o)?.session.invalidateAndCancel()
+            self.map = self.map.filter { $0.value.owner != o }
+            self.starts[o] = nil; self.ladders[o] = nil; self.loaded[o] = nil
+            for j in self.jobs.values where j.entry.owner == o { j.cancel() }
+        }
+    }
+
+    /// The player was given an address of ours, but not one request of it has come in: the little server is dead.
+    func deaf(_ wrapped: URL?) -> Bool {
+        guard let u = wrapped else { return false }
+        let o = root(u)
+        return !o.isEmpty && q.sync { !heard.contains(o) }
+    }
+
+    /// For the statistics: requests on their way, the longest wait for an answer, how many had to be asked again.
+    func status() -> String {
+        let (n, wait, r, w) = q.sync { (jobs.count, jobs.values.map { $0.waits() }.max() ?? 0, repeats, why) }
+        return " · requests \(n)" + (wait > 2 ? String(format: ", no answer for %.0f s", wait) : "") + (r > 0 ? ", repeated \(r) (\(w))" : "")
+    }
 
     /// Hands what comes from the network to the request it belongs to.
     private final class Router: NSObject, URLSessionDataDelegate {
@@ -50,11 +101,11 @@ final class AuthProxy: NSObject {
         private func job(_ t: URLSessionTask) -> Job? { lock.lock(); defer { lock.unlock() }; return jobs[t.taskIdentifier] }
         func urlSession(_ s: URLSession, dataTask t: URLSessionDataTask, didReceive r: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
             guard let j = job(t) else { completionHandler(.cancel); return }
-            j.urlSession(s, dataTask: t, didReceive: r, completionHandler: completionHandler)
+            completionHandler(j.answer(t, r) ? .allow : .cancel)
         }
-        func urlSession(_ s: URLSession, dataTask t: URLSessionDataTask, didReceive data: Data) { job(t)?.urlSession(s, dataTask: t, didReceive: data) }
+        func urlSession(_ s: URLSession, dataTask t: URLSessionDataTask, didReceive data: Data) { job(t)?.data(t, data) }
         func urlSession(_ s: URLSession, task t: URLSessionTask, didCompleteWithError error: Error?) {
-            job(t)?.urlSession(s, task: t, didCompleteWithError: error)
+            job(t)?.over(t, error)
             lock.lock(); jobs[t.taskIdentifier] = nil; lock.unlock()
         }
     }
@@ -76,17 +127,18 @@ final class AuthProxy: NSObject {
         _ = sem.wait(timeout: .now() + 2)
     }
 
-    func reset() { q.sync { map.removeAll(); starts.removeAll(); counter = 0 } }
+    func reset() { q.sync { map.removeAll(); starts.removeAll() } }
 
     /// The address the player should use for `url` (the url itself when it is not ours or the proxy is not running).
     /// `aid`: which sound track of a list with several (1 = the first, 0 = as it is); `root`: the film's list this one belongs to.
-    func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, root: String? = nil, budget: Int = 0, until: Double = 0) -> URL {
+    func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, root: String? = nil, budget: Int = 0, until: Double = 0, owner: String? = nil) -> URL {
         start()
         guard port != 0, let h = url.host?.lowercased(), hosts.contains(h), ["http", "https"].contains(url.scheme ?? "") else { return url }
         return q.sync {
             counter += 1
             let id = String(counter)
-            map[id] = Entry(url: url, size: size, aid: aid, root: root ?? id, budget: budget, until: until)
+            map[id] = Entry(url: url, size: size, aid: aid, root: root ?? id, budget: budget, until: until, owner: owner ?? id)
+            if owner == nil { owners.insert(id) }
             let name = url.lastPathComponent.isEmpty ? "x" : url.lastPathComponent
             return URL(string: "http://127.0.0.1:\(port)/u/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "x")") ?? url
         }
@@ -108,11 +160,11 @@ final class AuthProxy: NSObject {
     func have(of wrapped: URL) -> Double? { let r = root(wrapped); return q.sync { loaded[r] } }
 
     /// Is something of this film on its way right now, with bytes in the last seconds?
-    func moving() -> Bool { q.sync { jobs.values.contains { $0.until > 0 && $0.fresh() } } }
+    func moving() -> Bool { q.sync { jobs.values.contains { $0.entry.until > 0 && $0.fresh() } } }
 
     /// Speed of the connection, kbit/s, from the last pieces; one that is taking long counts at once. nil = nothing measured.
     func speed() -> Double? {
-        let slow = q.sync { jobs.values.compactMap { $0.until > 0 ? $0.running() : nil }.min() }
+        let slow = q.sync { jobs.values.compactMap { $0.entry.until > 0 ? $0.running() : nil }.min() }
         meter.lock(); defer { meter.unlock() }
         let l = speeds.filter { Date().timeIntervalSince($0.at) < 90 }.suffix(5).map { $0.kbps }.sorted()
         if l.isEmpty { return slow }
@@ -158,6 +210,7 @@ final class AuthProxy: NSObject {
         guard parts.count >= 2, parts[0] == "GET" || parts[0] == "HEAD" else { fail(c, 405); return }
         let comps = parts[1].split(separator: "/", omittingEmptySubsequences: true)
         guard comps.count >= 2, comps[0] == "u", let entry = map[String(comps[1])] else { fail(c, 404); return }
+        heard.insert(entry.owner)
         let url = entry.url
         var range: String?
         for l in lines.dropFirst() where l.lowercased().hasPrefix("range:") { range = l.dropFirst(6).trimmingCharacters(in: .whitespaces) }
@@ -167,14 +220,21 @@ final class AuthProxy: NSObject {
         if let h = url.host?.lowercased(), hosts.contains(h), !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         // A playlist is rewritten, so it is always fetched whole and answered 200 (a range of it would be wrong).
-        if let r = range, !url.path.lowercased().hasSuffix(".m3u8") { req.setValue(r, forHTTPHeaderField: "Range") }
-        let job = Job(proxy: self, conn: c, url: url, size: entry.size, aid: entry.aid, root: entry.root, budget: entry.budget, until: entry.until, head: parts[0] == "HEAD")
+        if url.path.lowercased().hasSuffix(".m3u8") { range = nil }
+        let job = Job(proxy: self, net: net, conn: c, entry: entry, req: req, range: range)
         jobs[ObjectIdentifier(job)] = job
-        let task = session.dataTask(with: req)
-        router.add(task, job)
-        job.start(task)
+        job.start()
         c.stateUpdateHandler = { [weak job] st in
             switch st { case .failed, .cancelled: job?.cancel(); default: break }
+        }
+        gone(c, job)
+    }
+
+    /// The player hung up (it was closed, say): what it had asked for is not fetched any further.
+    private func gone(_ c: NWConnection, _ job: Job) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self, weak job] _, _, done, err in
+            guard let job = job else { return }
+            if done || err != nil { job.cancel() } else { self?.gone(c, job) }
         }
     }
 
@@ -185,7 +245,7 @@ final class AuthProxy: NSObject {
     }
 
     /// Playlist: every address of our own host goes through here, the others stay as they are.
-    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, root: String, budget: Int) -> Data {
+    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, root: String, budget: Int, owner: String) -> Data {
         guard var text = String(data: body, encoding: .utf8) else { return body }
         if let z = size {
             let all = AuthProxy.levels(text)
@@ -206,7 +266,7 @@ final class AuthProxy: NSObject {
         func conv(_ s: String, _ root: String, _ until: Double = 0) -> String {
             let t = s.replacingOccurrences(of: "&amp;", with: "&")
             guard let u = URL(string: t, relativeTo: base)?.absoluteURL else { return s }
-            return wrap(u, root: root, until: until).absoluteString
+            return wrap(u, root: root, until: until, owner: owner).absoluteString
         }
         var out: [String] = []
         let uriRe = try? NSRegularExpression(pattern: "URI=\"([^\"]*)\"")
@@ -292,36 +352,110 @@ final class AuthProxy: NSObject {
 
     // MARK: one request
 
+    /// One request of the player. The server does not answer, or stops in the middle: it is asked again over a new
+    /// connection, from the byte the player already has. (On a mobile network a connection can die without a word.)
     fileprivate final class Job {
-        let proxy: AuthProxy, conn: NWConnection, url: URL, size: FilmSize?, aid: Int, root: String, budget: Int, until: Double, headOnly: Bool
-        var task: URLSessionDataTask?
-        var isList = false, body = Data(), type = "", status = 200, closed = false
+        let proxy: AuthProxy, net: DispatchQueue, conn: NWConnection, entry: Entry, req: URLRequest, range: String?
+        private var headOnly: Bool { req.httpMethod == "HEAD" }
+        // Only on `net`:
+        private var task: URLSessionDataTask?
+        private var isList = false, body = Data(), type = "", status = 200, done = false
+        private var headSent = false, tries = 0, got = 0, skip = 0, askedAt = Date()
         // The player reads slower than the network brings: at most a few megabytes wait in memory, then the server waits.
         private let lock = NSLock()
-        private var waiting = 0, held = false
+        private var waiting = 0, held = false, answered = false
         private var bytes = 0, first: Date?, last = Date(), wasHeld = false
         private let asked = Date()
 
+        init(proxy: AuthProxy, net: DispatchQueue, conn: NWConnection, entry: Entry, req: URLRequest, range: String?) {
+            self.proxy = proxy; self.net = net; self.conn = conn; self.entry = entry; self.req = req; self.range = range
+        }
+
+        private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
+
         /// Bytes came within the last seconds (or it was asked for just now).
-        func fresh() -> Bool { lock.lock(); defer { lock.unlock() }; return Date().timeIntervalSince(last) < 4 }
+        func fresh() -> Bool { locked { Date().timeIntervalSince(last) < 4 } }
         /// kbit/s of a piece that is taking long already.
         func running() -> Double? {
-            lock.lock(); defer { lock.unlock() }
-            let t = Date().timeIntervalSince(asked)
-            return t > 3 && !wasHeld ? Double(bytes) * 8 / 1000 / t : nil
+            locked {
+                let t = Date().timeIntervalSince(asked)
+                return t > 3 && !wasHeld ? Double(bytes) * 8 / 1000 / t : nil
+            }
         }
-        init(proxy: AuthProxy, conn: NWConnection, url: URL, size: FilmSize?, aid: Int, root: String, budget: Int, until: Double, head: Bool) { self.proxy = proxy; self.conn = conn; self.url = url; self.size = size; self.aid = aid; self.root = root; self.budget = budget; self.until = until; headOnly = head }
+        /// Seconds without the first word of the server.
+        func waits() -> Double { locked { answered ? 0 : Date().timeIntervalSince(asked) } }
 
-        func start(_ t: URLSessionDataTask) { task = t; t.resume() }
+        func start() { net.async { self.ask(after: nil); self.look() } }
 
-        func cancel() { closed = true; task?.cancel() }
+        func cancel() {
+            net.async {
+                if self.done { return }
+                self.done = true
+                self.task?.cancel()
+                self.conn.cancel()
+                self.proxy.finished(self)
+            }
+        }
 
-        func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-            guard let h = response as? HTTPURLResponse else { completionHandler(.cancel); return }
+        private func ask(after: Date?) {
+            if done { return }
+            guard let (session, add) = proxy.line(entry.owner, after: after) else { cancel(); return }
+            askedAt = Date(); body = Data(); skip = 0
+            locked { answered = false; last = askedAt }
+            var r = req
+            if got > 0 {
+                // "bytes=a-b" of the player, moved on by what it already has
+                let p = (range ?? "bytes=0-").replacingOccurrences(of: "bytes=", with: "").components(separatedBy: "-")
+                r.setValue("bytes=\((Int(p.first ?? "") ?? 0) + got)-\(p.count > 1 ? p[1] : "")", forHTTPHeaderField: "Range")
+            } else if let g = range { r.setValue(g, forHTTPHeaderField: "Range") }
+            let t = session.dataTask(with: r)
+            add(t, self)
+            task = t
+            t.resume()
+        }
+
+        /// Every second: has it been silent for too long?
+        private func look() {
+            net.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self = self, !self.done else { return }
+                let (ans, idle, held) = self.locked { (self.answered, Date().timeIntervalSince(self.last), self.held) }
+                // A size the server makes while the film plays may take its time; everything else is ready there.
+                let slow = self.entry.url.path.contains("/hls/")
+                if !ans { if Date().timeIntervalSince(self.askedAt) > (slow ? 25 : 5 + 3 * Double(self.tries)) { self.again("no answer") } }
+                else if !held && idle > (slow ? 15 : 8) { self.again("stopped") }
+                self.look()
+            }
+        }
+
+        private func canAgain() -> Bool {
+            // From the middle only where the place is clear: one plain range or none.
+            tries < 4 && !headOnly && (got == 0 || range == nil || range!.range(of: "^bytes=[0-9]+-[0-9]*$", options: .regularExpression) != nil)
+        }
+
+        private func again(_ why: String) {
+            guard canAgain() else { return }
+            tries += 1
+            proxy.repeated(why)
+            locked { wasHeld = true; held = false } // no measure of the speed any more
+            let old = task
+            task = nil
+            old?.cancel()
+            ask(after: askedAt)
+        }
+
+        /// The server's first word. false = nothing more is wanted.
+        func answer(_ t: URLSessionTask, _ response: URLResponse) -> Bool {
+            guard !done, t === task, let h = response as? HTTPURLResponse else { return false }
+            locked { answered = true; last = Date() }
+            if headSent { // going on in the middle
+                if h.statusCode == 206 { return true }
+                if h.statusCode == 200 && range == nil { skip = got; return true }
+                end(); return false
+            }
             status = h.statusCode
             type = h.value(forHTTPHeaderField: "Content-Type") ?? ""
-            if status == 401 || status == 403 { proxy.onAuthFailed(status, url.absoluteString) }
-            isList = type.lowercased().contains("mpegurl") || url.path.lowercased().hasSuffix(".m3u8")
+            if status == 401 || status == 403 { proxy.onAuthFailed(status, entry.url.absoluteString) }
+            isList = type.lowercased().contains("mpegurl") || entry.url.path.lowercased().hasSuffix(".m3u8")
             if !isList {
                 var head = "HTTP/1.1 \(status) x\r\nConnection: close\r\n"
                 for k in ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"] {
@@ -329,45 +463,70 @@ final class AuthProxy: NSObject {
                 }
                 head += "\r\n"
                 conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
-                if headOnly { completionHandler(.cancel); end(); return }
+                headSent = true
+                if headOnly { end(); return false }
             }
-            completionHandler(.allow)
+            return true
         }
 
-        func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-            if closed { return }
-            if isList { body.append(data) } else { 
-                let n = data.count
-                lock.lock(); waiting += n; bytes += n; last = Date(); if first == nil { first = last }
-                if waiting > 6_000_000 && !held { held = true; wasHeld = true; dataTask.suspend() }; lock.unlock()
-                conn.send(content: data, completion: .contentProcessed { [weak self] e in
-                    guard let self = self else { return }
-                    self.lock.lock(); self.waiting -= n
-                    if self.held && self.waiting < 2_000_000 { self.held = false; dataTask.resume() }
-                    self.lock.unlock()
-                    if e != nil { self.cancel() }
-                })
+        func data(_ t: URLSessionTask, _ all: Data) {
+            guard !done, t === task else { return }
+            if isList { body.append(all); locked { last = Date() }; return }
+            var data = all
+            if skip > 0 { let k = min(skip, data.count); skip -= k; data = Data(data.dropFirst(k)) }
+            let n = data.count
+            got += n
+            let stop: Bool = locked {
+                last = Date(); waiting += n; bytes += n
+                if first == nil { first = last }
+                if waiting > 6_000_000 && !held { held = true; wasHeld = true; return true }
+                return false
             }
+            if stop { t.suspend() }
+            if n == 0 { return }
+            conn.send(content: data, completion: .contentProcessed { [weak self] e in
+                guard let self = self else { return }
+                let go: Bool = self.locked {
+                    self.waiting -= n
+                    if self.held && self.waiting < 2_000_000 { self.held = false; self.last = Date(); return true }
+                    return false
+                }
+                if go { self.net.async { self.task?.resume() } }
+                if e != nil { self.cancel() }
+            })
         }
 
-        func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            if until > 0 && error == nil && !closed && (status == 200 || status == 206) {
-                proxy.came(root, until)
-                lock.lock(); let n = bytes, f = first, h = wasHeld; lock.unlock()
+        func over(_ t: URLSessionTask, _ error: Error?) {
+            guard !done, t === task else { return }
+            if error != nil {
+                if canAgain() && (!headSent || status == 200 || status == 206) {
+                    // Broken off: again in a moment (no network at all: a few times, further and further apart).
+                    let wait = tries == 0 ? 0.2 : Double(tries) * 1.5
+                    net.asyncAfter(deadline: .now() + wait) { [weak self] in
+                        guard let self = self, !self.done, self.task === t else { return }
+                        self.again("broken off")
+                    }
+                    return
+                }
+                if !headSent { conn.send(content: Data("HTTP/1.1 504 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in }) }
+                end(); return
+            }
+            if entry.until > 0 && (status == 200 || status == 206) {
+                proxy.came(entry.root, entry.until)
+                let (n, f, h) = locked { (bytes, first, wasHeld) }
                 // From the first byte on; half of the wait for it belongs to the way there.
                 if let f = f, n > 100_000, !h { proxy.measured(Double(n) * 8 / 1000 / max(0.1, Date().timeIntervalSince(f) + min(0.3, f.timeIntervalSince(asked) / 2))) }
             }
-            if isList && !closed {
-                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: url, size: size, aid: aid, root: root, budget: budget) : body
+            if isList {
+                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: entry.url, size: entry.size, aid: entry.aid, root: entry.root, budget: entry.budget, owner: entry.owner) : body
                 let head = "HTTP/1.1 \(status == 206 ? 200 : status) x\r\nContent-Type: \(type.isEmpty ? "application/vnd.apple.mpegurl" : type)\r\nContent-Length: \(out.count)\r\nConnection: close\r\n\r\n"
                 conn.send(content: Data(head.utf8) + out, completion: .contentProcessed { _ in })
-            } else if !isList && !headOnly && error != nil && status == 200 && !closed {
-                // upstream broke in the middle: close, the player asks again
             }
             end()
         }
 
         private func end() {
+            done = true
             conn.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [conn] _ in conn.cancel() })
             proxy.finished(self)
         }

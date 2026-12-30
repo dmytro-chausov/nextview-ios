@@ -489,7 +489,9 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     private func close(_ p: VLCMediaPlayer, _ v: UIView?) {
         p.delegate = nil
         clocks[ObjectIdentifier(p)] = nil
+        let u = p.media?.url
         p.stop()
+        AuthProxy.shared.forget(u)
         p.drawable = nil
         v?.removeFromSuperview()
     }
@@ -766,6 +768,12 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 if speed != 1 { setRate(p, speed) }
                 applyVolume()
                 place(); onLook()
+            } else if Date().timeIntervalSince(opened) > 5 && reopened.count < 4 && AuthProxy.shared.deaf(p.media?.url) {
+                reopened.append(Date())
+                ev("the app's own server is silent: started anew")
+                AuthProxy.shared.restart()
+                open(curUrl, wantAid, pos, !wantPlay)
+                tell(); return
             } else if Date().timeIntervalSince(opened) > 9 && lighter(p) { tell(); return
             } else if Date().timeIntervalSince(opened) > (size.width > 0 ? 45 : AuthProxy.shared.moving() ? 60 : noPictureAt) {
                 end(true, "no picture in \(Int(noPictureAt)) s, VLC: " + stateName(p) + " " + VLCLog.shared.tail().replacingOccurrences(of: "\"", with: "'"))
@@ -810,7 +818,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let waits = seeking || stands(p) > 0.7 // the page shows its wheel and holds its clock
         let have = p.media?.url.flatMap { AuthProxy.shared.have(of: $0) } ?? pos + 10
         let net = AuthProxy.shared.speed().map { String(format: " · %.1f Mbit/s, %.0f s ahead", $0 / 1000, max(0, have - pos)) } ?? ""
-        let info = "\(note) · \(smallOn ? "iOS player" : "VLC") in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + net + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
+        let info = "\(note) · \(smallOn ? "iOS player" : "VLC") in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + net + AuthProxy.shared.status() + " · app \(appVersion)" + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(waits ? "true" : "false"),buffered:\(max(pos, have)),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"

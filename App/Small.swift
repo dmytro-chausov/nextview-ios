@@ -11,6 +11,7 @@ final class Small: NSObject, AVPictureInPictureControllerDelegate {
     let surface = Surface()
     let av: AVPlayer
     private let item: AVPlayerItem
+    private let address: URL
     private var pip: AVPictureInPictureController?
     private var obs: NSKeyValueObservation?
     private var ends: [NSObjectProtocol] = []
@@ -27,6 +28,7 @@ final class Small: NSObject, AVPictureInPictureControllerDelegate {
     var onWindow: (Bool, Bool) -> Void = { _, _ in } // open?, brought back by its button (not closed by its cross)
 
     init(_ url: URL) {
+        address = url
         item = AVPlayerItem(url: url)
         av = AVPlayer(playerItem: item)
         super.init()
@@ -83,6 +85,7 @@ final class Small: NSObject, AVPictureInPictureControllerDelegate {
         pip?.delegate = nil
         if open { pip?.stopPictureInPicture() }
         av.pause(); av.replaceCurrentItem(with: nil)
+        AuthProxy.shared.forget(address)
         surface.removeFromSuperview()
     }
 
