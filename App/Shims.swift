@@ -28,6 +28,9 @@ enum Shims {
       canCast:function(){return true}
     };
     var A=window.NextViewAndroid,on=I.player;
+    // The library is drawn: the app takes its logo away.
+    (function(){var n=0,h=setInterval(function(){var r=document.getElementById('nextview-app');
+      if((r&&r.firstElementChild&&!r.querySelector('.vr-loading'))||++n>400){clearInterval(h);requestAnimationFrame(function(){P('drawn',null)})}},30)})();
     window.__nvDoneHook=function(){live=false};
     // Upright and not full screen: the player's bars stay (the picture is not under them), they hide only in full screen or sideways.
     (function(){var css=function(){try{var P='.vr-player:not(.vr-fakefs):not(.vr-touch-locked)',Q='.vr-party:not(.vr-party-fakefs):not(.vr-touch-locked)',s=document.createElement('style');

@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.5.5"
+let appVersion = "0.5.6"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -12,8 +12,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         Sound.hook()
         // Sound with the silent switch on, and keeps playing with the screen off.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // Beside the first screen, not before it: iOS takes its time to answer.
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
         let w = UIWindow(frame: UIScreen.main.bounds)
         if let i = CommandLine.arguments.firstIndex(of: "-nvselftest"), i + 1 < CommandLine.arguments.count {
             w.rootViewController = SelfTestVC(url: CommandLine.arguments[i + 1])
@@ -47,6 +50,8 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let film = Film()
     private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
     private let strip = TopStrip()
+    private let cover = UIView()
+    private var coverNo = 0
     private var stripShown: NSLayoutConstraint!, stripGone: NSLayoutConstraint!
     private var filmSeen = Date.distantPast
     private var inside: [NSLayoutConstraint] = [], edges: [NSLayoutConstraint] = [] // the pages' place: usual, full screen
@@ -153,7 +158,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         film.webWidth = { [weak self] in self?.web.bounds.width ?? 0 }
         film.onLook = { [weak self] in self?.look() }
         film.hostBounds = { [weak self] in self?.filmHost.bounds ?? .zero }
-        film.userAgent = (web.value(forKey: "userAgent") as? String) ?? ""
 
         // The microphone of a room is on or off: the film's sound makes room for it.
         micObs = web.observe(\.microphoneCaptureState, options: [.new]) { w, _ in
@@ -191,7 +195,13 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         else if CommandLine.arguments.contains("-nvlibrary") { openLibrary() }
         else {
             // Signed in: the library first. Not signed in: our own home screen (link field, rooms), never the login page by itself.
-            hasSession { [weak self] ok in if ok { self?.openLibrary() } else { self?.showSetup() } }
+            // Signed in the last time: the page is asked for at once, the cookies are looked at meanwhile.
+            let known = d.bool(forKey: "signedIn")
+            if known { openLibrary() }
+            hasSession { [weak self] ok in
+                guard let self = self else { return }
+                if !ok { self.showSetup() } else if !known { self.openLibrary() }
+            }
         }
     }
 
@@ -203,8 +213,42 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                 let dom = (c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain).lowercased()
                 return (host == dom || host.hasSuffix("." + dom)) && ["nc_username", "nc_token", "oc_sessionPassphrase"].contains(c.name)
             }
-            DispatchQueue.main.async { done(ok) }
+            DispatchQueue.main.async { UserDefaults.standard.set(ok, forKey: "signedIn"); done(ok) }
         }
+    }
+
+    /// The logo while the library is on its way, instead of an empty dark screen.
+    private func coverUp() {
+        if cover.superview == nil {
+            cover.backgroundColor = view.backgroundColor
+            cover.isUserInteractionEnabled = false
+            let logo = UIImageView(image: UIImage(named: "Logo"))
+            logo.contentMode = .scaleAspectFit
+            logo.layer.cornerRadius = 20; logo.layer.cornerCurve = .continuous; logo.clipsToBounds = true
+            let wheel = UIActivityIndicatorView(style: .medium)
+            wheel.color = UIColor(white: 1, alpha: 0.6); wheel.startAnimating()
+            for v in [cover, logo, wheel] { v.translatesAutoresizingMaskIntoConstraints = false }
+            view.addSubview(cover); cover.addSubview(logo); cover.addSubview(wheel)
+            NSLayoutConstraint.activate([
+                cover.topAnchor.constraint(equalTo: strip.bottomAnchor), cover.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                cover.leadingAnchor.constraint(equalTo: view.leadingAnchor), cover.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                logo.centerXAnchor.constraint(equalTo: view.centerXAnchor), logo.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -20),
+                logo.widthAnchor.constraint(equalToConstant: 84), logo.heightAnchor.constraint(equalToConstant: 84),
+                wheel.centerXAnchor.constraint(equalTo: view.centerXAnchor), wheel.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: 22),
+            ])
+        }
+        cover.layer.removeAllAnimations()
+        cover.alpha = 1; cover.isHidden = false
+        coverNo += 1
+        let no = coverNo
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in if self?.coverNo == no { self?.uncover() } }
+    }
+
+    private func uncover() {
+        if cover.isHidden || cover.superview == nil { return }
+        coverNo += 1
+        let no = coverNo
+        UIView.animate(withDuration: 0.15, animations: { self.cover.alpha = 0 }) { _ in if self.coverNo == no { self.cover.isHidden = true } }
     }
 
     @objc private func goHome() { showSetup() }
@@ -231,7 +275,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     @objc private func becameActive() {
-        try? AVAudioSession.sharedInstance().setActive(true)
+        DispatchQueue.global(qos: .userInitiated).async { try? AVAudioSession.sharedInstance().setActive(true) }
         if showingSetup { loadContinue() }
     }
 
@@ -274,6 +318,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     private func showSetup() {
         showingSetup = true
+        uncover()
         film.drop(); film.rect("")
         setFull(false); resetBright()
         stripLook()
@@ -306,6 +351,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard !server.isEmpty, let u = URL(string: server + "/index.php/apps/nextview/") else { showSetup(); return }
         prepareWeb()
         showWeb()
+        coverUp()
         web.load(URLRequest(url: u))
     }
 
@@ -494,6 +540,8 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                     }
                     AuthProxy.shared.cookie = HTTPCookie.requestHeaderFields(with: mine)["Cookie"] ?? ""
                     AuthProxy.shared.hosts = hs
+                    // Asked here and not at the start: the answer waits for the page's own process.
+                    if self.film.userAgent.isEmpty { self.film.userAgent = (self.web.value(forKey: "userAgent") as? String) ?? "" }
                     AuthProxy.shared.userAgent = self.film.userAgent
                     self.film.play(o)
                 }
@@ -518,6 +566,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                     self.js("(function(a){window.__nvFill&&window.__nvFill(a[0],a[1],a[2])})(\(js))")
                 }
             }
+        case "drawn": uncover()
         case "voice": Sound.room(voice: (arg as? Bool) ?? false)
         case "stop": film.stop()
         case "auto": film.setAuto((arg as? Bool) ?? false)
@@ -538,6 +587,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         case "library":
             if let s = arg as? String { server = s; openLibrary() }
         case "signOut":
+            d.set(false, forKey: "signedIn")
             server = ""; continueJson = ""; continueFor = ""
             Vault.deleteAll(); d.set(false, forKey: "noAutoLogin")
             let ds = WKWebsiteDataStore.default()
@@ -621,6 +671,8 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
         guard w === web, let u = w.url?.absoluteString else { return }
+        uncover()
+        if !showingSetup { hasSession { _ in } } // remembered for the next start
         roomTimer?.invalidate()
         if roomKey(u) != "" {
             roomTimer = Timer.scheduledTimer(timeInterval: 4, target: self, selector: #selector(readRoomName), userInfo: nil, repeats: false)
@@ -629,6 +681,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard w === web, (error as NSError).code != NSURLErrorCancelled else { return }
+        uncover()
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLStringErrorKey] as? String ?? server
         let page = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
             + "<body style='background:#0b0b10;color:#f4f2fb;font-family:-apple-system;text-align:center;padding:30vh 24px 0'>"
