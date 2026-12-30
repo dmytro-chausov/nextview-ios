@@ -46,6 +46,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
     private let menuHandle = UIButton(type: .system)
     private let routePicker = AVRoutePickerView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
+    private var lastAuto: [String: Date] = [:]
     private var pageFull = false
     private var showingSetup = true
     private var extraHost = ""
@@ -278,6 +279,14 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         uc.removeAllUserScripts()
         // The door is always there (home, brightness, AirPlay button); the app's own player (VLC) only when it is switched on.
         uc.addUserScript(WKUserScript(source: Shims.page.replacingOccurrences(of: "__NV_INIT__", with: initJson), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        uc.addUserScript(WKUserScript(source: Shims.cred, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    }
+
+    /// Where a remembered password belongs: this server's sign-in, or one room. Only https pages of our own server.
+    private func credKey(_ url: String) -> String? {
+        guard let u = URL(string: url), u.scheme?.lowercased() == "https", allowed(u), let h = u.host?.lowercased() else { return nil }
+        let r = roomKey(url)
+        return r.isEmpty ? "login:" + h : "room:" + r
     }
 
     private func allowed(_ u: URL?) -> Bool {
@@ -307,6 +316,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     private func forgetRoom(_ link: String) {
         let key = roomKey(link)
+        Vault.delete(key: "room:" + key)
         rooms = rooms.filter { roomKey(($0["link"] as? String) ?? "") != key }
     }
 
@@ -441,6 +451,22 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             guard let s = arg as? String, let dta = s.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: dta) as? [Any] else { return }
             if (c.first as? String) == "sysvol" { setSysVol((c.count > 1 ? (c[1] as? NSNumber)?.doubleValue : nil) ?? 100); return }
             film.command(c)
+        case "credSave":
+            if let o = arg as? [String: Any], let u = o["u"] as? String, let p = o["p"] as? String, let key = credKey((o["url"] as? String) ?? "") {
+                Vault.save(key: key, user: u, pass: p)
+                d.set(false, forKey: "noAutoLogin") // typed by hand: automatic sign-in is allowed again
+            }
+        case "credAsk":
+            if let o = arg as? [String: Any], let url = o["url"] as? String, let key = credKey(url), let c = Vault.load(key: key) {
+                // Fill in always; send only when this is not after a sign-out, not after a refusal and not twice within 90 s.
+                let wrong = (o["error"] as? Bool) ?? false
+                let recent = Date().timeIntervalSince(lastAuto[key] ?? .distantPast) < 90
+                let go = !wrong && !recent && !d.bool(forKey: "noAutoLogin")
+                if go { lastAuto[key] = Date() }
+                if let j = try? JSONSerialization.data(withJSONObject: [c.user, c.pass, go] as [Any]), let js = String(data: j, encoding: .utf8) {
+                    self.js("(function(a){window.__nvFill&&window.__nvFill(a[0],a[1],a[2])})(\(js))")
+                }
+            }
         case "stop": film.stop()
         case "rect": film.rect((arg as? String) ?? "")
         case "full": setFull((arg as? Bool) ?? false)
@@ -459,6 +485,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             if let s = arg as? String { server = s; openLibrary() }
         case "signOut":
             server = ""; continueJson = ""; continueFor = ""
+            Vault.deleteAll(); d.set(false, forKey: "noAutoLogin")
             let ds = WKWebsiteDataStore.default()
             ds.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { recs in
                 ds.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: recs) {}
@@ -516,7 +543,10 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             if ["http", "https"].contains((u.scheme ?? "").lowercased()) { UIApplication.shared.open(u) }
             decisionHandler(.cancel); return
         }
-        if allowed(u) { decisionHandler(.allow); return }
+        if allowed(u) {
+            if u.path.lowercased().contains("/logout") { d.set(true, forKey: "noAutoLogin") } // signed out by hand: only filled in next time
+            decisionHandler(.allow); return
+        }
         let s = (u.scheme ?? "").lowercased()
         if action.navigationType == .linkActivated && roomKey(u.absoluteString) != "" {
             DispatchQueue.main.async { self.openRoom(u.absoluteString) }
@@ -598,6 +628,7 @@ final class SelfTestVC: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
         view.addSubview(film.view)
+        print("NVSELFTEST keychain works: \(Vault.selfCheck())")
         film.webWidth = { 300 }
         film.hostBounds = { CGRect(x: 0, y: 0, width: 300, height: 200) }
         film.js = { [weak self] s in self?.last = s }

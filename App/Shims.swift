@@ -78,4 +78,26 @@ enum Shims {
     document.addEventListener('DOMContentLoaded',function(){var s=document.createElement('style');
     s.textContent='#quit,#notes,#night,#direct{display:none!important}';document.head.appendChild(s)});
     """#
+
+    /// Finds a password field on a page of the person's server: asks the app for a saved password and tells it what was typed.
+    static let cred = #"""
+    (function(){
+    if(window.__nvCred)return;window.__nvCred=1;
+    var P=function(m,d){try{window.webkit.messageHandlers.nv.postMessage({m:m,d:d})}catch(e){}};
+    function pw(){return document.querySelector('input[type=password]')}
+    function uf(p){var f=p.form||document;return f.querySelector('input[name=user],input#user,input[name=username],input[autocomplete=username],input[type=email],input[type=text]')}
+    function setv(e,v){if(!e)return;var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(e,v);
+    e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}
+    function btn(p){return (p.form||document).querySelector('button[type=submit],input[type=submit]')}
+    function hook(){var p=pw();if(!p||p.__nvh)return;p.__nvh=1;
+      var save=function(){var u=uf(p);if(p.value)P('credSave',{u:u?u.value:'',p:p.value,url:location.href})};
+      if(p.form)p.form.addEventListener('submit',save,true);
+      var b=btn(p);if(b)b.addEventListener('click',save,true);
+      p.addEventListener('keydown',function(e){if(e.key==='Enter')save()},true);
+      P('credAsk',{url:location.href,error:!!document.querySelector('.warning,.error,.message.error,.login-form .warning')})}
+    window.__nvFill=function(u,pass,go){var p=pw();if(!p)return;setv(uf(p),u);setv(p,pass);
+      if(go){var b=btn(p),f=p.form;setTimeout(function(){if(b)b.click();else if(f&&f.requestSubmit)f.requestSubmit()},200)}};
+    hook();new MutationObserver(hook).observe(document.documentElement,{childList:true,subtree:true});
+    })();
+    """#
 }
