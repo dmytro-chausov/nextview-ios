@@ -202,6 +202,8 @@ final class Film: NSObject {
 
     private func canNext() -> Bool {
         guard let p = player, seen, !windowOpen, nextBad < 2, leaving == nil, shown, UIApplication.shared.applicationState == .active else { return false }
+        // Standing or nearly so: two at a time would only take the little there is from each other.
+        if wantPlay && (stands(p) > 0.7 || p.loadedTo - position(p) < 5) { return false }
         let dur = p.duration
         return dur <= 0 || dur - position(p) > 15
     }
@@ -240,6 +242,7 @@ final class Film: NSObject {
                 if abs(gap) < 0.06 { if now.timeIntervalSince(n.pictureAt!) > 0.15 { cross(n, gap) } } else { again(n, lead: 0) }
                 return
             }
+            if p.stands > 2 { ev("next: the film stands, straight to the new one"); nextNow(position(p)); return }
             if p.stands > 1 || p.moving { return }           // the film itself is loading
             // Enough has to be there, or it would stop right after.
             if n.p.loadedTo - n.p.position < 2 && now.timeIntervalSince(n.pictureAt!) < 12 && gap > 0 { return }
@@ -473,11 +476,17 @@ final class Film: NSObject {
         let ahead = p.loadedTo - position(p)
         aheads.append(ahead); if aheads.count > 5 { aheads.removeFirst() }
         if free {
-            // iOS changes the size itself. Only when the film stands all the same does the app take over.
-            if stands > 5, let f = AuthProxy.shared.speed(), ladder.all.contains(where: { Double($0.kbps) > f }) {
-                ev(String(format: "auto: stands at %.1f Mbit/s, the app picks the size now", f / 1000))
-                steer = true; level = nil; want = wish(curUrl); downAt = Date()
-                open(curUrl, wantAid, position(p), false)
+            // iOS changes the size itself, but late or not at all: what the size on the screen needs is compared with what comes in.
+            let h = Double(p.size.height), f = AuthProxy.shared.speed() ?? 0
+            let mine = ladder.all.min { abs(Double($0.h) - h) < abs(Double($1.h) - h) } ?? ladder.chosen
+            let grows = aheads.count >= 4 && ahead > aheads[0] + 0.5
+            let less = ladder.all.filter { $0.kbps < mine.kbps && $0.h <= mine.h }.sorted { $0.kbps < $1.kbps }
+            let since = Date().timeIntervalSince(changedAt)
+            if f > 0, f < Double(mine.kbps) * 1.05, stands > 3 || (since > 8 && ahead < 12 && !grows),
+               let t = less.last(where: { Double($0.kbps) * 1.1 <= f }) ?? less.first {
+                ev(String(format: "auto: %.1f Mbit/s, %.0f s ahead, needs %.1f: %dp to %dp", f / 1000, ahead, Double(mine.kbps) / 1000, mine.h, t.h))
+                steer = true; level = FilmSize(h: t.h, kbps: t.kbps, top: 0); want = wish(curUrl); downAt = Date(); changedAt = Date()
+                if canNext() { nextOpen(curUrl, wantAid) } else { open(curUrl, wantAid, position(p), false) }
             }
             return
         }
@@ -667,7 +676,7 @@ final class Film: NSObject {
         let waits = seeking || stands(p) > 0.7 // the page shows its wheel and holds its clock
         let have = p.loadedTo
         let net = AuthProxy.shared.speed().map { String(format: " · %.1f Mbit/s, %.0f s ahead", $0 / 1000, max(0, have - pos)) } ?? ""
-        let info = "\(note) · \(p.name) in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty ? "" : " · " + facts) + net + AuthProxy.shared.status() + " · app \(appVersion)" + (p is Apple || MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
+        let info = "\(note) · \(p.name) in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty ? "" : " · " + facts) + " · " + (free ? "auto" : auto ? "auto by the app" : "fixed") + " \(want.h)p" + (AuthProxy.shared.ladder(of: p.url).map { " of " + $0.all.map { "\($0.h)p " + String(format: "%.1f", Double($0.kbps) / 1000) }.joined(separator: ", ") } ?? "") + net + AuthProxy.shared.status() + " · app \(appVersion)" + (p is Apple || MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(waits ? "true" : "false"),buffered:\(max(pos, have)),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
