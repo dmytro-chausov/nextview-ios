@@ -12,6 +12,8 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     var onLook: () -> Void = {}
     var onTitle: (String) -> Void = { _ in }
     var webWidth: () -> CGFloat = { 0 }
+    var hostBounds: () -> CGRect = { .zero }
+    var userAgent = ""
 
     private var player: VLCMediaPlayer?
     private var timer: Timer?
@@ -76,12 +78,15 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         p.delegate = self
         p.drawable = view
         let m = VLCMedia(url: u)
-        var opts: [String: Any] = ["network-caching": 3000]
+        var opts: [String: Any] = ["network-caching": 3000, "http-reconnect": true]
+        if !userAgent.isEmpty { opts["http-user-agent"] = userAgent }
         if start > 1 { opts["start-time"] = start }
         m.addOptions(opts)
         p.media = m
         player = p
-        view.isHidden = !placed
+        if view.frame.width < 2 { view.frame = hostBounds() }
+        view.isHidden = false
+        view.alpha = placed ? 1 : 0.01
         p.play()
         if paused { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.setPause(true) } }
         applyVolume()
@@ -270,14 +275,29 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     }
 
     func place() {
-        guard player != nil, placed else { view.isHidden = true; return }
+        guard player != nil else { view.isHidden = true; return }
+        guard placed else { view.alpha = 0.01; return } // a hidden view would keep VLC from making its picture
         let w = webWidth()
         let k = pageW > 0 && w > 0 ? CGFloat(w) / CGFloat(pageW) : 1
         view.frame = CGRect(x: CGFloat(rx) * k, y: CGFloat(ry) * k, width: CGFloat(rw) * k, height: CGFloat(rh) * k)
         view.isHidden = false
+        view.alpha = 1
     }
 
-    var shown: Bool { player != nil && !view.isHidden }
+    var shown: Bool { player != nil && !view.isHidden && view.alpha > 0.5 }
+
+    private func stateName(_ p: VLCMediaPlayer) -> String {
+        switch p.state {
+        case .stopped: return "stopped"
+        case .opening: return "opening"
+        case .buffering: return "buffering"
+        case .ended: return "ended"
+        case .error: return "error"
+        case .playing: return "playing"
+        case .paused: return "paused"
+        default: return "other"
+        }
+    }
 
     // MARK: lock screen, headphones
 

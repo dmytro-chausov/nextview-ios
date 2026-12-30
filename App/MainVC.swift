@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.2.0"
+let appVersion = "0.2.1"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -120,6 +120,8 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         film.js = { [weak self] s in self?.js(s) }
         film.webWidth = { [weak self] in self?.web.bounds.width ?? 0 }
         film.onLook = { [weak self] in self?.look() }
+        film.hostBounds = { [weak self] in self?.filmHost.bounds ?? .zero }
+        film.userAgent = (web.value(forKey: "userAgent") as? String) ?? ""
 
         volumeView.alpha = 0.01
         view.addSubview(volumeView)
