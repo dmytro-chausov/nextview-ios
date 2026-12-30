@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.5.7"
+let appVersion = "0.5.8"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -85,7 +85,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
     private func tr(_ k: String) -> String {
         let t: [String: [String: String]] = [
-            "home": ["en": "Home", "ru": "Главная", "uk": "Головна"],
+            "home": ["en": "Start screen", "ru": "Стартовый экран", "uk": "Стартовий екран"],
             "library": ["en": "Library", "ru": "Библиотека", "uk": "Бібліотека"],
             "room": ["en": "Room by link", "ru": "Комната по ссылке", "uk": "Кімната за посиланням"],
             "reload": ["en": "Reload", "ru": "Обновить", "uk": "Оновити"],
@@ -179,13 +179,13 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         edge.edges = .right
         view.addGestureRecognizer(edge)
 
-        strip.home.addTarget(self, action: #selector(goHome), for: .touchUpInside)
-        strip.home.accessibilityLabel = tr("home")
         strip.more.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             guard let self = self else { done([]); return }
             var l: [UIMenuElement] = []
             if !self.server.isEmpty { l.append(UIAction(title: self.tr("library"), image: UIImage(systemName: "play.rectangle.on.rectangle")) { _ in self.openLibrary() }) }
             l.append(UIAction(title: self.tr("reload"), image: UIImage(systemName: "arrow.clockwise")) { _ in self.web.reload() })
+            // The app's own first screen: link of a room, last rooms, server.
+            l.append(UIAction(title: self.tr("home"), image: UIImage(systemName: "house")) { _ in self.showSetup() })
             done(l)
         }])
         Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.stripLook() }
@@ -241,8 +241,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         let no = coverNo
         UIView.animate(withDuration: 0.15, animations: { self.cover.alpha = 0 }) { _ in if self.coverNo == no { self.cover.isHidden = true; self.cover.stop() } }
     }
-
-    @objc private func goHome() { showSetup() }
 
     /// The strip stands over the server's pages only; it goes away for a film and comes back a little after it,
     /// so that a short change of the player does not move the page.
