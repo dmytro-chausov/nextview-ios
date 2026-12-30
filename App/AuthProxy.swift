@@ -19,7 +19,9 @@ final class AuthProxy: NSObject {
     private let q = DispatchQueue(label: "nv.proxy")
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
-    private var map: [String: (url: URL, size: FilmSize?)] = [:]
+    private struct Entry { let url: URL, size: FilmSize?, aid: Int, root: String }
+    private var map: [String: Entry] = [:]
+    private var starts: [String: [Double]] = [:] // the seconds where the pieces of the picture begin, by the id of the film's list
     private var counter = 0
     private var jobs: [ObjectIdentifier: Job] = [:]
     // One session for every request: the connection to the server stays open, a piece does not wait for a new one.
@@ -66,19 +68,27 @@ final class AuthProxy: NSObject {
         _ = sem.wait(timeout: .now() + 2)
     }
 
-    func reset() { q.sync { map.removeAll(); counter = 0 } }
+    func reset() { q.sync { map.removeAll(); starts.removeAll(); counter = 0 } }
 
     /// The address the player should use for `url` (the url itself when it is not ours or the proxy is not running).
-    func wrap(_ url: URL, size: FilmSize? = nil) -> URL {
+    /// `aid`: which sound track of a list with several (1 = the first, 0 = as it is); `root`: the film's list this one belongs to.
+    func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, root: String? = nil) -> URL {
         start()
         guard port != 0, let h = url.host?.lowercased(), hosts.contains(h), ["http", "https"].contains(url.scheme ?? "") else { return url }
         return q.sync {
             counter += 1
             let id = String(counter)
-            map[id] = (url, size)
+            map[id] = Entry(url: url, size: size, aid: aid, root: root ?? id)
             let name = url.lastPathComponent.isEmpty ? "x" : url.lastPathComponent
             return URL(string: "http://127.0.0.1:\(port)/u/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "x")") ?? url
         }
+    }
+
+    /// Where the pieces of the picture begin (the player starts a list only at the beginning of a piece); empty = not known.
+    func pieces(of wrapped: URL) -> [Double] {
+        let c = wrapped.pathComponents
+        guard wrapped.host == "127.0.0.1", c.count > 2, c[1] == "u" else { return [] }
+        return q.sync { starts[c[2]] ?? [] }
     }
 
     // MARK: connections
@@ -105,7 +115,8 @@ final class AuthProxy: NSObject {
         let parts = (lines.first ?? "").split(separator: " ")
         guard parts.count >= 2, parts[0] == "GET" || parts[0] == "HEAD" else { fail(c, 405); return }
         let comps = parts[1].split(separator: "/", omittingEmptySubsequences: true)
-        guard comps.count >= 2, comps[0] == "u", let (url, size) = map[String(comps[1])] else { fail(c, 404); return }
+        guard comps.count >= 2, comps[0] == "u", let entry = map[String(comps[1])] else { fail(c, 404); return }
+        let url = entry.url
         var range: String?
         for l in lines.dropFirst() where l.lowercased().hasPrefix("range:") { range = l.dropFirst(6).trimmingCharacters(in: .whitespaces) }
         var req = URLRequest(url: url)
@@ -115,7 +126,7 @@ final class AuthProxy: NSObject {
         if !userAgent.isEmpty { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         // A playlist is rewritten, so it is always fetched whole and answered 200 (a range of it would be wrong).
         if let r = range, !url.path.lowercased().hasSuffix(".m3u8") { req.setValue(r, forHTTPHeaderField: "Range") }
-        let job = Job(proxy: self, conn: c, url: url, size: size, head: parts[0] == "HEAD")
+        let job = Job(proxy: self, conn: c, url: url, size: entry.size, aid: entry.aid, root: entry.root, head: parts[0] == "HEAD")
         jobs[ObjectIdentifier(job)] = job
         let task = session.dataTask(with: req)
         router.add(task, job)
@@ -132,31 +143,43 @@ final class AuthProxy: NSObject {
     }
 
     /// Playlist: every address of our own host goes through here, the others stay as they are.
-    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?) -> Data {
+    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, root: String) -> Data {
         guard var text = String(data: body, encoding: .utf8) else { return body }
         if let z = size { text = AuthProxy.only(z, of: text) }
-        func conv(_ s: String) -> String {
+        text = AuthProxy.onlySound(aid, of: text)
+        if text.contains("#EXTINF:") && !root.isEmpty {
+            var at = 0.0, l: [Double] = []
+            for line in text.components(separatedBy: "\n") where line.hasPrefix("#EXTINF:") {
+                l.append(at)
+                at += Double(line.dropFirst(8).prefix { $0.isNumber || $0 == "." }) ?? 0
+            }
+            q.sync { starts[root] = l }
+        }
+        func conv(_ s: String, _ root: String) -> String {
             let t = s.replacingOccurrences(of: "&amp;", with: "&")
             guard let u = URL(string: t, relativeTo: base)?.absoluteURL else { return s }
-            return wrap(u).absoluteString
+            return wrap(u, root: root).absoluteString
         }
         var out: [String] = []
         let uriRe = try? NSRegularExpression(pattern: "URI=\"([^\"]*)\"")
+        var picture = false // the next address is a list of the picture's pieces
         for raw in text.components(separatedBy: "\n") {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             if line.isEmpty { out.append(line); continue }
             if line.hasPrefix("#") {
+                if line.hasPrefix("#EXT-X-STREAM-INF:") { picture = true }
                 var l = line
                 if let re = uriRe {
                     let ns = l as NSString
                     for m in re.matches(in: l, range: NSRange(location: 0, length: ns.length)).reversed() {
                         let orig = ns.substring(with: m.range(at: 1))
-                        l = (l as NSString).replacingCharacters(in: m.range(at: 1), with: conv(orig))
+                        l = (l as NSString).replacingCharacters(in: m.range(at: 1), with: conv(orig, ""))
                     }
                 }
                 out.append(l)
             } else {
-                out.append(conv(line))
+                out.append(conv(line, picture ? root : ""))
+                picture = false
             }
         }
         return Data(out.joined(separator: "\n").utf8)
@@ -192,16 +215,28 @@ final class AuthProxy: NSObject {
         return lines.enumerated().filter { !gone.contains($0.offset) }.map { $0.element }.joined(separator: "\n")
     }
 
+    /// A list with several sound tracks: only the asked one stays. The player keeps them in an order of its own (by name),
+    /// so asking it for "the first" could give another language.
+    static func onlySound(_ aid: Int, of text: String) -> String {
+        var lines = text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
+        let at = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-MEDIA:") && lines[$0].contains("TYPE=AUDIO") }
+        guard at.count > 1 else { return text }
+        let stay = aid > 0 && aid <= at.count ? at[aid - 1] : (at.first { lines[$0].contains("DEFAULT=YES") } ?? at[0])
+        lines[stay] = lines[stay].replacingOccurrences(of: "DEFAULT=NO", with: "DEFAULT=YES")
+        let gone = Set(at.filter { $0 != stay })
+        return lines.enumerated().filter { !gone.contains($0.offset) }.map { $0.element }.joined(separator: "\n")
+    }
+
     // MARK: one request
 
     fileprivate final class Job {
-        let proxy: AuthProxy, conn: NWConnection, url: URL, size: FilmSize?, headOnly: Bool
+        let proxy: AuthProxy, conn: NWConnection, url: URL, size: FilmSize?, aid: Int, root: String, headOnly: Bool
         var task: URLSessionDataTask?
         var isList = false, body = Data(), type = "", status = 200, closed = false
         // The player reads slower than the network brings: at most a few megabytes wait in memory, then the server waits.
         private let lock = NSLock()
         private var waiting = 0, held = false
-        init(proxy: AuthProxy, conn: NWConnection, url: URL, size: FilmSize?, head: Bool) { self.proxy = proxy; self.conn = conn; self.url = url; self.size = size; headOnly = head }
+        init(proxy: AuthProxy, conn: NWConnection, url: URL, size: FilmSize?, aid: Int, root: String, head: Bool) { self.proxy = proxy; self.conn = conn; self.url = url; self.size = size; self.aid = aid; self.root = root; headOnly = head }
 
         func start(_ t: URLSessionDataTask) { task = t; t.resume() }
 
@@ -242,7 +277,7 @@ final class AuthProxy: NSObject {
 
         func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             if isList && !closed {
-                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: url, size: size) : body
+                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: url, size: size, aid: aid, root: root) : body
                 let head = "HTTP/1.1 \(status == 206 ? 200 : status) x\r\nContent-Type: \(type.isEmpty ? "application/vnd.apple.mpegurl" : type)\r\nContent-Length: \(out.count)\r\nConnection: close\r\n\r\n"
                 conn.send(content: Data(head.utf8) + out, completion: .contentProcessed { _ in })
             } else if !isList && !headOnly && error != nil && status == 200 && !closed {

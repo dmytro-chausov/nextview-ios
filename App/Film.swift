@@ -38,14 +38,20 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     private var player: VLCMediaPlayer?
     private var surface: UIView? // the running player's own picture inside `view`
 
-    /// Where a player stands. VLC tells its time a few times a second; in between it is counted on.
-    private struct Clock { var ms: Double; var stamp: Date; var live: Bool }
+    /// Where a player stands. VLC repeats an old time and then steps on (by up to a second in a list of pieces): only the
+    /// moment of a step is exact. `steps` = what the last steps say (time told minus time of day); the middle one counts.
+    private struct Clock {
+        var ms: Double, stamp: Date, live: Bool, rate = 1.0
+        var last = 0.0, steps: [Double] = []
+    }
     private var clocks: [ObjectIdentifier: Clock] = [:]
 
     /// Another size or sound track being brought in beside the film that plays.
     private final class Next {
         let p: VLCMediaPlayer, surface: UIView, url: String, aid: Int, size: FilmSize
-        var target: Double            // the second where it waits
+        var target: Double            // the second it was asked to wait at
+        var place: Double?            // the second where it really waits (the beginning of a piece)
+        var walk = false              // the film stands: the new one goes silently to the same picture
         var lead: Double
         let began = Date()
         var pictureAt: Date?          // its picture is known since
@@ -131,11 +137,13 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         // The page tells the place by its own clock; near enough means "go on from here".
         let now = position(p)
         let here = abs(start - now) < 4
-        if wantPlay == paused { wantPlay = !paused; if paused { p.pause() } else { p.play() } }
+        if wantPlay == paused { wantPlay = !paused; rebase(p); if paused { p.pause() } else { p.play() } }
         if here && url == curUrl && want == cur { track(aid); applyTracks(); tell(); return }
         if here && canNext() { nextOpen(url, aid) } else { open(url, aid, here ? now : start, paused) }
         tell()
     }
+
+    private func isList(_ url: String) -> Bool { let l = url.lowercased(); return l.contains(".m3u8") || l.contains("/hls/") }
 
     private func make(_ u: URL, _ surface: UIView, start: Double, aid: Int, waiting: Bool) -> VLCMediaPlayer {
         let p = VLCMediaPlayer()
@@ -145,7 +153,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         var opts: [String: Any] = ["network-caching": 3000, "http-reconnect": true]
         if !userAgent.isEmpty { opts["http-user-agent"] = userAgent }
         if start > 1 || (waiting && start > 0) { opts["start-time"] = start }
-        if aid > 0 { opts["audio-track"] = aid - 1 }
+        if aid > 0 { opts["audio-track"] = aid - 1 } // 0 for a list: it holds only the asked track
         if waiting { opts["start-paused"] = true } // loads, shows its first picture and waits without a sound
         m.addOptions(opts)
         p.media = m
@@ -167,7 +175,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         clear()
         curUrl = url
         cur = want
-        wantAid = aid; aidDone = false; sidDone = false
+        wantAid = aid; aidDone = isList(url); sidDone = false
         seen = false; seeking = false
         wantPlay = !paused
         note = "opening"
@@ -179,8 +187,8 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let v = newSurface()
         view.addSubview(v)
         // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
-        let u = address(url).map { AuthProxy.shared.wrap($0, size: want) }
-        let p = make(u ?? URL(string: "about:blank")!, v, start: start, aid: aid, waiting: false)
+        let u = address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0) }
+        let p = make(u ?? URL(string: "about:blank")!, v, start: start, aid: isList(url) ? 0 : aid, waiting: false)
         player = p
         surface = v
         if u == nil { end(true, "bad address"); return }
@@ -204,10 +212,23 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     /// Seconds. Before the player has told its own time: the place it was opened at or sent to.
     private func position(_ p: VLCMediaPlayer) -> Double {
         guard let c = clocks[ObjectIdentifier(p)] else { return Double(max(0, p.time.intValue)) / 1000 }
-        var ms = c.ms
-        if c.live && p.isPlaying { ms += min(0.6, Date().timeIntervalSince(c.stamp)) * 1000 * Double(p.rate) }
-        return max(0, ms / 1000)
+        guard c.live && p.isPlaying else { return max(0, c.ms / 1000) }
+        let now = Date(), since = now.timeIntervalSince(c.stamp) * 1000 * c.rate
+        guard !c.steps.isEmpty else { return max(0, (c.ms + min(1300, since)) / 1000) }
+        let ms = c.steps.sorted()[c.steps.count / 2] + now.timeIntervalSince1970 * 1000 * c.rate
+        return max(0, min(ms, c.last + 1600) / 1000) // it stands (nothing comes): not counted on for long
     }
+
+    /// Before a change of speed, a pause or a start: counted anew from here.
+    private func rebase(_ p: VLCMediaPlayer, rate: Double? = nil) {
+        let id = ObjectIdentifier(p)
+        guard var c = clocks[id] else { return }
+        c.ms = position(p) * 1000; c.stamp = Date(); c.steps = [] // `last` stays: VLC may repeat it, that is no step
+        if let r = rate { c.rate = r }
+        clocks[id] = c
+    }
+
+    private func setRate(_ p: VLCMediaPlayer, _ r: Float) { rebase(p, rate: Double(r)); p.rate = r }
 
     private func isLive(_ p: VLCMediaPlayer) -> Bool { clocks[ObjectIdentifier(p)]?.live ?? false }
 
@@ -215,11 +236,20 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         guard let p = aNotification.object as? VLCMediaPlayer else { return }
         let ms = Double(p.time.intValue), now = Date()
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, let c = self.clocks[ObjectIdentifier(p)] else { return }
+            guard let self = self, var c = self.clocks[ObjectIdentifier(p)] else { return }
             // Right after opening or a jump VLC may still tell an old place or 0: not believed for a moment.
             if !c.live && abs(ms - c.ms) > 15000 && now.timeIntervalSince(c.stamp) < 25 { return }
             if !c.live && ms <= 0 && c.ms > 2000 { return }
-            self.clocks[ObjectIdentifier(p)] = Clock(ms: ms, stamp: now, live: true)
+            if !c.live {
+                c.ms = ms; c.last = ms; c.stamp = now; c.live = true; c.steps = []
+            } else if abs(ms - c.last) > 150 {
+                let step = ms - now.timeIntervalSince1970 * 1000 * c.rate
+                if let l = c.steps.last, abs(step - l) > 3000 { c.steps = [] }
+                c.steps.append(step)
+                if c.steps.count > 3 { c.steps.removeFirst() }
+                c.ms = ms; c.last = ms; c.stamp = now
+            } else { return }
+            self.clocks[ObjectIdentifier(p)] = c
         }
     }
 
@@ -239,16 +269,22 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
 
     private func nextOpen(_ url: String, _ aid: Int) {
         guard let p = player, let a = address(url) else { return }
-        let lead = wantPlay ? (url.contains("/hls/") || url.contains(".m3u8") ? 12.0 : 6.0) : 0
-        let target = position(p) + lead * Double(speed)
-        nextStart(a, url, aid, target, lead, misses: 0)
+        let lead = !wantPlay ? 0 : isList(url) ? 7.0 : 6.0
+        nextStart(a, url, aid, spot(p, url, lead), lead, misses: 0)
         ev("next: opening beside the film")
+    }
+
+    /// A place for the new one, `lead` seconds ahead. A list starts only where a piece begins, so such a place is taken.
+    private func spot(_ p: VLCMediaPlayer, _ url: String, _ lead: Double) -> Double {
+        let at = position(p) + lead * Double(speed)
+        if lead > 0 && isList(url), let b = AuthProxy.shared.pieces(of: p.media?.url ?? URL(fileURLWithPath: "/")).first(where: { $0 >= at }), b - at < 15 { return b + 0.2 }
+        return at
     }
 
     private func nextStart(_ a: URL, _ url: String, _ aid: Int, _ target: Double, _ lead: Double, misses: Int) {
         let v = newSurface()
         view.insertSubview(v, at: 0) // under the picture that is shown
-        let q = make(AuthProxy.shared.wrap(a, size: want), v, start: target, aid: aid, waiting: true)
+        let q = make(AuthProxy.shared.wrap(a, size: want, aid: isList(url) ? aid : 0), v, start: target, aid: isList(url) ? 0 : aid, waiting: true)
         let n = Next(p: q, surface: v, url: url, aid: aid, size: want, target: target, lead: lead)
         n.misses = misses
         next = n
@@ -261,49 +297,76 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     @objc private func step() {
         guard let n = next, let p = player else { nextDrop(); return }
         let now = Date()
-        if now.timeIntervalSince(n.began) > 30 { nextFailed("not ready in 30 s"); return }
+        if now.timeIntervalSince(n.began) > (n.runs ? 60 : 35) { nextFailed("not ready in time"); return }
         if n.pictureAt == nil {
             if n.p.videoSize.width > 0 { n.pictureAt = now }
             return
         }
         let ready = now.timeIntervalSince(n.pictureAt!) > 2
         let pos = position(p)
-        if !n.runs {
+        if !n.runs && !n.walk {
             guard ready else { return }
+            if n.place == nil {
+                // A list was opened at the beginning of the piece that holds the asked second.
+                let at = isList(n.url) ? AuthProxy.shared.pieces(of: n.p.media?.url ?? URL(fileURLWithPath: "/")).last { $0 <= n.target } ?? n.target : n.target
+                n.place = at
+                clocks[ObjectIdentifier(n.p)] = Clock(ms: at * 1000, stamp: now, live: false, rate: Double(speed))
+            }
+            let gap = n.place! - pos
             if !wantPlay {
-                // The film stands: the new one takes over when it waits at the same place, otherwise it is loaded there.
-                if abs(n.target - pos) < 0.3 { cross(n, n.target - pos) } else { again(n, lead: 0) }
+                // The film stands: the new one takes over at the same picture; from earlier it goes there silently first.
+                if abs(gap) < 0.15 { cross(n, gap); return }
+                if gap > 0 || gap < -16 { again(n, lead: 0); return }
+                n.walk = true
+                Sound.keep(8)
+                n.p.audio?.volume = 0
+                n.p.play()
+                setRate(n.p, 2)
+                n.look = now.addingTimeInterval(20)
                 return
             }
-            let gap = n.target - pos
-            if gap < -0.3 { again(n, lead: min(14, n.lead + 4)); return } // the film has gone past
-            if gap > 0.15 * Double(speed) { return }                      // the film comes nearer
+            if gap < -0.3 { again(n, lead: min(16, n.lead + 4)); return } // the film has gone past
+            if gap > 0.1 * Double(speed) { return }                      // the film comes nearer
             Sound.keep(6)
             n.p.audio?.volume = 0
             n.p.play()
-            n.p.rate = speed
+            setRate(n.p, speed)
             n.runs = true
-            n.look = now.addingTimeInterval(0.9) // the place is known only after it has run for a moment
+            n.look = now.addingTimeInterval(2.6) // the place is known only after it has run for a moment
             return
         }
         n.p.audio?.volume = 0
+        if n.walk {
+            if wantPlay { // the film was started meanwhile: they go on together
+                n.walk = false; n.runs = true; n.fixing = false
+                n.p.play(); setRate(n.p, speed)
+                n.look = now.addingTimeInterval(2.6)
+                return
+            }
+            let there = isLive(n.p) && position(n.p) >= pos - 0.05
+            if there && !n.fixing { n.fixing = true; rebase(n.p); n.p.pause(); n.look = now.addingTimeInterval(0.4); return }
+            if n.fixing { if now >= n.look { setRate(n.p, speed); cross(n, position(n.p) - pos) }; return }
+            if now > n.look { nextFailed("does not reach the place") }
+            return
+        }
         if !wantPlay { again(n, lead: 0); return }
         if now < n.look { return }
-        if n.fixing { n.fixing = false; n.p.rate = speed; n.look = now.addingTimeInterval(0.6); return }
+        if n.fixing { n.fixing = false; setRate(n.p, speed); n.look = now.addingTimeInterval(2.4); return }
         guard isLive(n.p), isLive(p) else {
             if now.timeIntervalSince(n.look) > 6 { nextFailed("tells no time") }
             return
         }
         let gap = position(n.p) - pos // over 0: the new one is ahead
-        if abs(gap) <= 0.08 || (n.rounds >= 4 && abs(gap) <= 0.3) { cross(n, gap); return }
-        if abs(gap) > 2.5 || n.rounds >= 7 { nextFailed(String(format: "does not keep up, off by %.1f s", gap)); return }
-        // Nobody hears it yet: the difference is closed by its speed.
+        // The time told is exact to about 0.2 s; two that started together are closer than that.
+        if abs(gap) <= (n.rounds == 0 ? 0.25 : 0.15) || (n.rounds >= 2 && abs(gap) <= 0.3) { cross(n, gap); return }
+        if abs(gap) > 9 || n.rounds >= 6 { nextFailed(String(format: "does not keep up, off by %.1f s", gap)); return }
+        // Nobody hears or sees it yet: the difference is closed by its speed.
         n.rounds += 1
-        let k = min(0.3, max(0.08, abs(gap) / 1.5))
-        n.p.rate = speed * Float(gap > 0 ? 1 - k : 1 + k)
+        let k = min(gap > 0 ? 0.5 : 1, max(0.08, abs(gap) / 1.5))
+        setRate(n.p, speed * Float(gap > 0 ? 1 - k : 1 + k))
         n.fixing = true
         n.look = now.addingTimeInterval(abs(gap) / k / Double(speed))
-        Sound.keep(6)
+        Sound.keep(8)
     }
 
     /// The new one is loaded again, at a place that suits.
@@ -312,7 +375,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         if n.misses >= 3 { nextFailed("too slow for two at a time"); return }
         let url = n.url, aid = n.aid, misses = n.misses + 1
         nextDrop()
-        nextStart(a, url, aid, position(p) + lead * Double(speed), lead, misses: misses)
+        nextStart(a, url, aid, spot(p, url, lead), lead, misses: misses)
     }
 
     /// They change places: the picture and the sound at the same moment.
@@ -328,7 +391,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         surface = n.surface
         curUrl = n.url
         cur = n.size
-        wantAid = n.aid; aidDone = false; sidDone = false
+        wantAid = n.aid; aidDone = isList(n.url); sidDone = false
         seeking = false; note = "ready"
         applyVolume()
         leaving = (old, oldSurface)
@@ -380,6 +443,12 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
     /// Another sound track of what plays now.
     private func track(_ aid: Int) {
         guard let p = player, aid > 0 else { return }
+        if isList(curUrl) { // the list the player has holds one sound track only
+            if aid == wantAid { return }
+            ev("page: sound \(aid)")
+            if canNext() { nextOpen(curUrl, aid) } else { open(curUrl, aid, position(p), !wantPlay) }
+            return
+        }
         let ids = ((p.audioTrackIndexes as? [NSNumber]) ?? []).map { $0.int32Value }.filter { $0 >= 0 }
         if aid <= ids.count && p.currentAudioTrackIndex != ids[aid - 1] && canNext() { nextOpen(curUrl, aid); return }
         wantAid = aid; aidDone = false
@@ -391,6 +460,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         if wantPlay == pause { pauseSeq += 1 }
         wantPlay = !pause
         toldAt = Date(); healed = 0
+        rebase(p)
         if pause { if p.state != .paused { p.pause() } } else { if !p.isPlaying { p.play() } }
     }
 
@@ -403,7 +473,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 seekSeq += 1
                 if next != nil { nextNow(t); return } // a jump loads anew anyway: straight in the new size
                 seeking = true
-                clocks[ObjectIdentifier(p)] = Clock(ms: t * 1000, stamp: Date(), live: false)
+                clocks[ObjectIdentifier(p)] = Clock(ms: t * 1000, stamp: Date(), live: false, rate: Double(speed))
                 p.time = VLCTime(int: Int32(min(Double(Int32.max / 2), t * 1000)))
             }
             return
@@ -413,7 +483,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         switch prop {
         case "pause": setPause((v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false))
         case "speed":
-            if let s = (v as? NSNumber)?.doubleValue, s >= 0.25, s <= 4 { speed = Float(s); p.rate = speed }
+            if let s = (v as? NSNumber)?.doubleValue, s >= 0.25, s <= 4 { speed = Float(s); setRate(p, speed) }
         case "mute": muted = (v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false); applyVolume()
         case "volume":
             volume = max(0, min(300, (v as? NSNumber)?.doubleValue ?? 100)); applyVolume()
@@ -505,7 +575,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
             // The picture counts once the player stands at the place asked, not while it is still on its way there.
             if size.width > 0 && size.height > 0 && (isLive(p) || !wantPlay || Date().timeIntervalSince(opened) > 25) {
                 seen = true; note = "ready"
-                if speed != 1 { p.rate = speed }
+                if speed != 1 { setRate(p, speed) }
                 applyVolume()
                 place(); onLook()
             } else if Date().timeIntervalSince(opened) > (size.width > 0 ? 45 : noPictureAt) {
@@ -525,8 +595,19 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         updateNowPlaying(pos, dur)
     }
 
+    /// Pictures shown and lost since the film was opened (each new player counts from 0 again).
+    private var frames = (shown: 0, lost: 0, p: 0, l: 0, id: ObjectIdentifier?.none)
+    private func count(_ p: VLCMediaPlayer) {
+        guard let m = p.media else { return }
+        let id = ObjectIdentifier(p), s = m.numberOfDisplayedPictures, l = m.numberOfLostPictures
+        if frames.id != id { frames.id = id; frames.p = player === p && frames.shown == 0 ? 0 : s; frames.l = l }
+        frames.shown += max(0, s - frames.p); frames.p = s
+        frames.lost += max(0, l - frames.l); frames.l = l
+    }
+
     private func tell() {
         guard let p = player else { return }
+        count(p)
         let pos = position(p)
         let dur = Double(p.media?.length.intValue ?? 0) / 1000
         let size = p.videoSize
@@ -534,7 +615,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let info = "\(note) · VLC in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(seeking ? "true" : "false"),buffered:\(pos + 10),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:0,dropped:0,ev:\(evJs),note:\(noteJs)})"
+        let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(seeking ? "true" : "false"),buffered:\(pos + 10),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
         js(s)
     }
 

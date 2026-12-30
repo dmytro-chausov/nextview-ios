@@ -29,6 +29,14 @@ enum Shims {
     };
     var A=window.NextViewAndroid,on=I.player;
     window.__nvDoneHook=function(){live=false};
+    // Upright and not full screen: the player's bars stay (the picture is not under them), they hide only in full screen or sideways.
+    (function(){var css=function(){try{var P='.vr-player:not(.vr-fakefs):not(.vr-touch-locked)',Q='.vr-party:not(.vr-party-fakefs):not(.vr-touch-locked)',s=document.createElement('style');
+    s.textContent='@media (orientation:portrait){'
+    +P+' .vr-player-top.vr-player-top,'+P+' .vr-controls.vr-controls,'+Q+' .vr-party-controls.vr-party-controls,'+Q+' .vr-party-title.vr-party-title,'+Q+' .vr-party-close.vr-party-close{opacity:1!important}'
+    +P+' .vr-controls.vr-controls,'+Q+' .vr-party-controls.vr-party-controls,'+Q+' .vr-party-close.vr-party-close{pointer-events:auto!important}'
+    +P+'.nvp.nvp .vr-subs:not([data-pos=top]):not([data-pos=high]),'+Q+'.nvp.nvp .vr-party-ownsubs[data-pos=low],'+Q+'.nvp.nvp .vr-party-ownsubs[data-pos=mid]{bottom:calc(var(--nvp-over,100px) + 14px)}}';
+    document.documentElement.appendChild(s)}catch(e){}};
+    if(document.documentElement&&document.readyState!=='loading')css();else document.addEventListener('DOMContentLoaded',css)})();
     if(!on)return;
     try{Element.prototype.requestFullscreen=undefined;Element.prototype.webkitRequestFullscreen=undefined;Element.prototype.webkitRequestFullScreen=undefined;
     HTMLVideoElement.prototype.webkitEnterFullscreen=undefined;HTMLVideoElement.prototype.webkitEnterFullScreen=undefined}catch(e){}
