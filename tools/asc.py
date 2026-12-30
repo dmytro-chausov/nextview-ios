@@ -126,3 +126,9 @@ if __name__ == "__main__":
             print("The owner of the account is a tester now.")
         builds = call("builds?filter[app]=%s&limit=5&sort=-uploadedDate" % app)["data"]
         print("Builds at Apple: " + (", ".join("%s %s" % (b["attributes"]["version"], b["attributes"]["processingState"]) for b in builds) or "none"))
+        for u in call("apps/%s/buildUploads?limit=3" % app)["data"]:
+            st = u["attributes"].get("state") or {}
+            print("Upload %s: %s" % (u["attributes"].get("cfBundleVersion"), st.get("state")))
+            for k in ("errors", "warnings"):
+                for x in st.get(k) or []:
+                    print("  Apple %s: %s %s" % (k, x.get("code"), x.get("description")))
