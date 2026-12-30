@@ -11,6 +11,7 @@ enum Sound {
     typealias Active = @convention(c) (AnyObject, Selector, ObjCBool, UInt, UnsafeMutableRawPointer?) -> ObjCBool
     typealias Whole = @convention(c) (AnyObject, Selector, NSString, NSString, UInt, UInt, UnsafeMutableRawPointer?) -> ObjCBool
     typealias Plain = @convention(c) (AnyObject, Selector, NSString, UnsafeMutableRawPointer?) -> ObjCBool
+    typealias Options = @convention(c) (AnyObject, Selector, NSString, UInt, UnsafeMutableRawPointer?) -> ObjCBool
     private static let wholeSel = NSSelectorFromString("setCategory:mode:routeSharingPolicy:options:error:")
     private static var whole: Whole?
 
@@ -47,6 +48,24 @@ enum Sound {
             let b: @convention(block) (AnyObject, NSString, NSString, UInt, UInt, UnsafeMutableRawPointer?) -> ObjCBool = { me, c, mode, policy, options, err in
                 let s = state()
                 return s.voice ? together(me, s.mic, err) : orig(me, wholeSel, c, mode, policy, options, err)
+            }
+            method_setImplementation(m, imp_implementationWithBlock(b))
+        }
+        // The two ways of mpv: without them the start of a film would take the microphone away from a talk.
+        let optSel = NSSelectorFromString("setCategory:withOptions:error:")
+        if let m = class_getInstanceMethod(cls, optSel) {
+            let orig = unsafeBitCast(method_getImplementation(m), to: Options.self)
+            let b: @convention(block) (AnyObject, NSString, UInt, UnsafeMutableRawPointer?) -> ObjCBool = { me, c, options, err in
+                let s = state()
+                return s.voice && whole != nil ? together(me, s.mic, err) : orig(me, optSel, c, options, err)
+            }
+            method_setImplementation(m, imp_implementationWithBlock(b))
+        }
+        let modeSel = NSSelectorFromString("setMode:error:")
+        if let m = class_getInstanceMethod(cls, modeSel) {
+            let orig = unsafeBitCast(method_getImplementation(m), to: Plain.self)
+            let b: @convention(block) (AnyObject, NSString, UnsafeMutableRawPointer?) -> ObjCBool = { me, mode, err in
+                state().voice ? true : orig(me, modeSel, mode, err)
             }
             method_setImplementation(m, imp_implementationWithBlock(b))
         }

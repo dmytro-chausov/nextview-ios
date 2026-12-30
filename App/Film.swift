@@ -562,7 +562,9 @@ final class Film: NSObject {
         guard let p = player, !smallOn else { return }
         asleepAt = Date(); tickedAt = Date(); slept = false
         nextDrop()
-        p.picture(false) // the sound may go on; iOS lets nobody draw now
+        leave()
+        p.hide() // the sound goes on; iOS lets nobody draw now
+        ev("app out of sight")
     }
 
     /// Back: when the app slept meanwhile, its connections are dead and the film is opened anew; else only the picture returns.

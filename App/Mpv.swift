@@ -82,6 +82,7 @@ final class Mpv {
     private var _facts = "", longest = 0.0                 // for the statistics; the longest wait for the next picture
     private var asked = Date.distantPast                   // (only the thread of mpv) when the lost ones were read last
     private var closed = false
+    private var hidden: DispatchSemaphore?
 
     private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
 
@@ -94,7 +95,8 @@ final class Mpv {
         var o: [String: String] = [
             "config": "no", "load-scripts": "no", "idle": "yes", "osd-level": "0", "input-default-bindings": "no", "keep-open": "no",
             "profile": "fast",
-            "vo": "gpu-next", "gpu-api": "vulkan", "gpu-context": "moltenvk", "hwdec": "videotoolbox,videotoolbox-copy", "hwdec-threads": "2", "ao": "audiounit,avfoundation",
+            "vo": "gpu-next", "gpu-api": "vulkan", "gpu-context": "moltenvk", "hwdec": "videotoolbox,videotoolbox-copy", "hwdec-threads": "2",
+            "ao": "audiounit,avfoundation", "audio-exclusive": "yes",
             "target-colorspace-hint": "no", "video-rotate": "no",
             "hr-seek": "yes", "start": String(format: "%.3f", max(0, start)),
             "cache": "yes", "cache-secs": "240", "demuxer-max-bytes": "250MiB", "demuxer-max-back-bytes": "20MiB", "cache-pause-wait": "1.5",
@@ -145,6 +147,19 @@ final class Mpv {
     func subtitles(_ sid: Int) { put("sid", sid > 0 ? String(sid) : "no") }
     /// Without a picture (the app is not seen: iOS lets nobody draw then) or with it again.
     func picture(_ on: Bool) { locked { seen = on }; put("vid", on ? "auto" : "no") }
+    /// The app goes out of sight: whoever still draws after this is stopped by iOS, and the sound with it. So the main thread
+    /// waits here (for a moment at most) until mpv has let go of the picture.
+    func hide() {
+        guard let m = locked({ closed ? nil : h }) else { return }
+        locked { seen = false }
+        let s = DispatchSemaphore(value: 0)
+        locked { hidden = s }
+        var c: [UnsafePointer<CChar>?] = ["set", "vid", "no"].map { UnsafePointer(strdup($0)) } + [nil]
+        mpv_command_async(m, 7, &c)
+        c.forEach { if let p = $0 { free(UnsafeMutablePointer(mutating: p)) } }
+        let ok = s.wait(timeout: .now() + 1.5) == .success
+        if !ok { MpvLog.shared.add("the picture was not let go in time") }
+    }
     func seek(_ t: Double) {
         locked { at = t; stamp = Date(); moved = Date(); target = t; sent = Date() }
         order(["seek", String(format: "%.3f", max(0, t)), "absolute+exact"])
@@ -226,6 +241,11 @@ final class Mpv {
                     MpvLog.shared.add("failed: \(String(cString: mpv_error_string(f.error)))")
                     over(.error)
                 }
+            case MPV_EVENT_COMMAND_REPLY where e.pointee.reply_userdata == 7:
+                let end = Date().addingTimeInterval(1.4)
+                while text(m, "current-vo") != nil && Date() < end { usleep(3000) }
+                let s: DispatchSemaphore? = locked { defer { hidden = nil }; return hidden }
+                s?.signal()
             case MPV_EVENT_LOG_MESSAGE:
                 if let d = e.pointee.data {
                     let l = d.assumingMemoryBound(to: mpv_event_log_message.self).pointee
