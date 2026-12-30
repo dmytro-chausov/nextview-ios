@@ -4,6 +4,25 @@ import MediaPlayer
 
 /// The player of the app: the film is drawn by VLC in a layer UNDER the transparent page, and the page's own player
 /// bar controls it (play / command / state), exactly as in the Android app (Film.java).
+/// VLC's own log: the last important lines go into the statistics.
+final class VLCLog: NSObject, VLCLogging {
+    static let shared = VLCLog()
+    var level: VLCLogLevel = VLCLogLevel(rawValue: 2)!
+    private(set) var lines: [String] = []
+    private let lock = NSLock()
+    func handleMessage(_ message: String, logLevel: VLCLogLevel, context: VLCLogContext?) {
+        let m = (context?.module ?? "") + ": " + message
+        lock.lock(); lines.append(String(m.prefix(160))); if lines.count > 40 { lines.removeFirst(20) }; lock.unlock()
+    }
+    func clear() { lock.lock(); lines.removeAll(); lock.unlock() }
+    /// The last few lines that look like a problem.
+    func tail() -> String {
+        lock.lock(); defer { lock.unlock() }
+        let bad = lines.filter { l in ["error", "fail", "cannot", "unable", "refus", "http", "403", "401", "404", "tls", "ssl", "timeout"].contains { l.lowercased().contains($0) } }
+        return bad.suffix(4).joined(separator: " | ")
+    }
+}
+
 final class Film: NSObject, VLCMediaPlayerDelegate {
     let view = UIView()
     /// Runs JavaScript in the page.
@@ -33,6 +52,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
 
     override init() {
         super.init()
+        VLCLibrary.shared().loggers = [VLCLog.shared]
         view.backgroundColor = .black
         view.isHidden = true
         view.clipsToBounds = true
@@ -72,6 +92,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         wantPlay = !paused
         note = "opening"
         opened = Date()
+        VLCLog.shared.clear()
         noPictureAt = url.contains("/hls/") ? 45 : 20
         guard let u = URL(string: url) else { end(true, "bad address"); return }
         let p = VLCMediaPlayer()
@@ -182,7 +203,7 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
                 seen = true; note = "ready"
                 place(); onLook()
             } else if Date().timeIntervalSince(opened) > noPictureAt {
-                end(true, "no picture")
+                end(true, "no picture in \(Int(noPictureAt)) s, VLC: " + stateName(p) + " " + VLCLog.shared.tail().replacingOccurrences(of: "\"", with: "'"))
                 return
             }
         }
@@ -198,18 +219,20 @@ final class Film: NSObject, VLCMediaPlayerDelegate {
         let dur = Double(p.media?.length.intValue ?? 0) / 1000
         let size = p.videoSize
         let at = Int(Date().timeIntervalSince1970 * 1000)
-        let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(p.rate)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(seeking ? "true" : "false"),buffered:\(pos + 10),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:0,dropped:0,ev:[],note:\"\(note) · iOS VLC\"})"
+        let info = "\(note) · VLC in the app: \(stateName(p)) \(Int(Date().timeIntervalSince(opened)))s" + (VLCLog.shared.tail().isEmpty ? "" : " · log: " + VLCLog.shared.tail())
+        let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
+        let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(p.rate)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(seeking ? "true" : "false"),buffered:\(pos + 10),seen:\(seen ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:0,dropped:0,ev:[],note:\(noteJs)})"
         js(s)
     }
 
     // MARK: ending
 
-    func mediaPlayerStateChanged(_ aNotification: Notification!) {
+    func mediaPlayerStateChanged(_ aNotification: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let p = self.player else { return }
             switch p.state {
             case .ended: self.end(false, "")
-            case .error: self.end(true, "this device cannot play the film")
+            case .error: self.end(true, "VLC error " + VLCLog.shared.tail().replacingOccurrences(of: "\"", with: "'"))
             default: break
             }
         }

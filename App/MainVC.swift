@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.2.1"
+let appVersion = "0.3.0"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -39,6 +39,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let glow = UIView()
     private let film = Film()
     private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
+    private let menuHandle = UIButton(type: .custom)
     private let routePicker = AVRoutePickerView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
     private var pageFull = false
     private var showingSetup = true
@@ -51,7 +52,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // MARK: settings
 
     private var server: String { get { d.string(forKey: "server") ?? "" } set { d.set(newValue, forKey: "server") } }
-    private var ownPlayer: Bool { get { d.object(forKey: "ownPlayer") as? Bool ?? true } set { d.set(newValue, forKey: "ownPlayer") } }
+    private var ownPlayer: Bool { get { d.object(forKey: "ownPlayer") as? Bool ?? false } set { d.set(newValue, forKey: "ownPlayer") } }
     private var rooms: [[String: Any]] {
         get {
             guard let s = d.string(forKey: "rooms"), let x = s.data(using: .utf8), let a = try? JSONSerialization.jsonObject(with: x) as? [[String: Any]] else { return [] }
@@ -68,6 +69,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
     private func tr(_ k: String) -> String {
         let t: [String: [String: String]] = [
+            "home": ["en": "Home", "ru": "Главная", "uk": "Головна"],
             "library": ["en": "Library", "ru": "Библиотека", "uk": "Бібліотека"],
             "room": ["en": "Room by link", "ru": "Комната по ссылке", "uk": "Кімната за посиланням"],
             "reload": ["en": "Reload", "ru": "Обновить", "uk": "Оновити"],
@@ -137,6 +139,18 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         edge.edges = .right
         view.addGestureRecognizer(edge)
 
+        // A slim visible handle on the right edge: tap = the menu with "Home".
+        menuHandle.translatesAutoresizingMaskIntoConstraints = false
+        menuHandle.backgroundColor = UIColor(white: 1, alpha: 0.28)
+        menuHandle.layer.cornerRadius = 3
+        menuHandle.addTarget(self, action: #selector(showMenu), for: .touchUpInside)
+        view.addSubview(menuHandle)
+        NSLayoutConstraint.activate([
+            menuHandle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -2),
+            menuHandle.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            menuHandle.widthAnchor.constraint(equalToConstant: 6),
+            menuHandle.heightAnchor.constraint(equalToConstant: 64),
+        ])
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
 
         if server.isEmpty { showSetup() } else { openLibrary() }
@@ -167,6 +181,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func setFull(_ on: Bool) {
         if pageFull == on { return }
         pageFull = on
+        menuHandle.isHidden = on
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -225,12 +240,11 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func prepareWeb() {
         extraHost = d.string(forKey: "extraHost") ?? extraHost
         let ses = AVAudioSession.sharedInstance()
-        let initJson = "{\"bright\":\(brightPct()),\"vol\":\(Int((ses.outputVolume * 100).rounded())),\"version\":\"\(appVersion)\"}"
+        let initJson = "{\"bright\":\(brightPct()),\"vol\":\(Int((ses.outputVolume * 100).rounded())),\"version\":\"\(appVersion)\",\"player\":\(ownPlayer ? "true" : "false")}"
         let uc = web.configuration.userContentController
         uc.removeAllUserScripts()
-        if ownPlayer {
-            uc.addUserScript(WKUserScript(source: Shims.page.replacingOccurrences(of: "__NV_INIT__", with: initJson), injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
+        // The door is always there (home, brightness, AirPlay button); the app's own player (VLC) only when it is switched on.
+        uc.addUserScript(WKUserScript(source: Shims.page.replacingOccurrences(of: "__NV_INIT__", with: initJson), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     private func allowed(_ u: URL?) -> Bool {
@@ -429,12 +443,16 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // MARK: menu from the right edge
 
     @objc private func edgeMenu(_ g: UIScreenEdgePanGestureRecognizer) {
-        guard g.state == .began, presentedViewController == nil else { return }
+        guard g.state == .began else { return }
+        showMenu()
+    }
+
+    @objc private func showMenu() {
+        guard presentedViewController == nil else { return }
         let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        if !showingSetup { a.addAction(UIAlertAction(title: "🏠 " + tr("home"), style: .default) { _ in self.showSetup() }) }
         if !server.isEmpty { a.addAction(UIAlertAction(title: tr("library"), style: .default) { _ in self.openLibrary() }) }
-        a.addAction(UIAlertAction(title: tr("room"), style: .default) { _ in self.showSetup() })
         if !showingSetup { a.addAction(UIAlertAction(title: tr("reload"), style: .default) { _ in self.web.reload() }) }
-        a.addAction(UIAlertAction(title: tr("server"), style: .default) { _ in self.showSetup() })
         a.addAction(UIAlertAction(title: tr("cancel"), style: .cancel))
         a.popoverPresentationController?.sourceView = view
         a.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.maxX - 1, y: view.bounds.midY, width: 1, height: 1)

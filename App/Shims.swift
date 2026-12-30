@@ -9,25 +9,27 @@ enum Shims {
     if(window.NextViewDesktop||window.__nvShim)return;window.__nvShim=1;
     var I=__NV_INIT__;
     var P=function(m,d){try{window.webkit.messageHandlers.nv.postMessage({m:m,d:d})}catch(e){}};
-    var br=I.bright,vol=I.vol;
+    var br=I.bright,vol=I.vol,live=false;
     window.__nvSetVol=function(v){vol=v};
     window.__nvSetBright=function(v){br=v};
     window.NextViewAndroid={
       player:function(){return true},
       version:function(){return I.version},
-      play:function(j){P('play',j)},
+      play:function(j){live=true;P('play',j)},
       command:function(j){P('command',j)},
-      stop:function(){P('stop',null)},
+      stop:function(){live=false;P('stop',null)},
       sysVol:function(){return vol},
       rect:function(j){P('rect',j)},
       full:function(on){P('full',!!on)},
       home:function(){P('home',null)},
       bright:function(p){if(p===-1)return br;if(p<0){P('bright',-2);return br}br=Math.max(2,Math.min(100,p));P('bright',br);return br},
       lock:function(on){P('lock',!!on)},
-      cast:function(){P('cast',null);return true},
+      cast:function(){if(!live)return false;P('cast',null);return true},
       canCast:function(){return true}
     };
-    var A=window.NextViewAndroid,on=true;
+    var A=window.NextViewAndroid,on=I.player;
+    window.__nvDoneHook=function(){live=false};
+    if(!on)return;
     try{Element.prototype.requestFullscreen=undefined;Element.prototype.webkitRequestFullscreen=undefined;Element.prototype.webkitRequestFullScreen=undefined;
     HTMLVideoElement.prototype.webkitEnterFullscreen=undefined;HTMLVideoElement.prototype.webkitEnterFullScreen=undefined}catch(e){}
     var full=false,look=function(){var f=!!document.querySelector('.vr-fakefs,.vr-party-fakefs');if(f!==full){full=f;try{A.full(f)}catch(e){}}};
@@ -39,7 +41,7 @@ enum Shims {
     if(document.querySelector('.vr-fakefs'))document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',code:'KeyF',bubbles:true}))};
     var done=null,cur=0,fns=[];
     window.__nvState=function(st){for(var i=0;i<fns.length;i++){try{fns[i](st)}catch(e){}}};
-    window.__nvDone=function(id,r){if(id!==cur)return;var d=done;done=null;if(d)d(r||{})};
+    window.__nvDone=function(id,r){live=false;if(id!==cur)return;var d=done;done=null;if(d)d(r||{})};
     window.NextViewDesktop={version:6,android:true,ios:true,under:true,player:true,embed:true,pageSubs:true,all:true,vsize:true,fsubs:true,
     play:function(o){return new Promise(function(res){var old=done;done=res;cur++;if(old)old({position:-1});
     try{var q={};for(var k in (o||{}))q[k]=o[k];q.id=cur;A.play(JSON.stringify(q))}catch(e){done=null;res({failed:true,reason:'bridge'})}})},

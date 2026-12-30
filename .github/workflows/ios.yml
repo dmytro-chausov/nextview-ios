@@ -14,7 +14,6 @@ jobs:
           brew install xcodegen
           xcodegen
           pod install
-          sed -n 24,40p "$(find Pods -name VLCLogging.h | head -1)"
           xcodebuild -quiet -workspace NextView.xcworkspace -scheme NextView -configuration Release -sdk iphoneos -destination generic/platform=iOS \
             -derivedDataPath "$RUNNER_TEMP/xcode" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
       - name: IPA
