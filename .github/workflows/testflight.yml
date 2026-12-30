@@ -1,13 +1,16 @@
 name: TestFlight
 # Подписанная сборка для TestFlight. Запускается только вручную. Сборка без подписи для AltStore: ios.yml.
 # Репозиторий открытый: подписанный файл, ключ и журналы подписи никуда не выкладываются.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      mac: { description: 'Runner', type: choice, options: [macos-26, macos-15], default: macos-26 }
 permissions:
   contents: read
 concurrency: testflight
 jobs:
   testflight:
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 45
     env:
       BUNDLE: app.nextview.ios
