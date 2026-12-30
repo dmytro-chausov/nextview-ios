@@ -487,6 +487,16 @@ final class Film: NSObject {
                 ev(String(format: "auto: %.1f Mbit/s, %.0f s ahead, needs %.1f: %dp to %dp", f / 1000, ahead, Double(mine.kbps) / 1000, mine.h, t.h))
                 steer = true; level = FilmSize(h: t.h, kbps: t.kbps, top: 0); want = wish(curUrl); downAt = Date(); changedAt = Date()
                 if canNext() { nextOpen(curUrl, wantAid) } else { open(curUrl, wantAid, position(p), false) }
+                return
+            }
+            // iOS stays on a size that looks good enough to it (after a call, say), although the connection carries more: the app takes the best one.
+            let top = asked.h > 0 ? asked.h : asked.top
+            let more = ladder.all.filter { (top <= 0 || $0.h <= top + 8) && $0.h > mine.h + 8 && Double($0.kbps) * 1.7 <= f }
+            if h > 0, stands < 1, since > 10, ahead > 15, Date().timeIntervalSince(downAt) > 40, canNext(),
+               let t = more.max(by: { ($0.h, -$0.kbps) < ($1.h, -$1.kbps) }) {
+                ev(String(format: "auto: %.1f Mbit/s, %.0f s ahead, iOS stays on %dp: up to %dp", f / 1000, ahead, mine.h, t.h))
+                steer = true; level = FilmSize(h: t.h, kbps: t.kbps, top: 0); want = wish(curUrl); changedAt = Date()
+                nextOpen(curUrl, wantAid)
             }
             return
         }

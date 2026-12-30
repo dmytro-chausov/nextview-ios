@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.5.1"
+let appVersion = "0.5.2"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
