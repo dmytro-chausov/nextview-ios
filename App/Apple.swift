@@ -86,6 +86,8 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = 120
         item.startsOnFirstEligibleVariant = true
+        // For a TV the place is told before the film is handed over: else it shows the beginning first and jumps then.
+        if tv && start > 1 { item.seek(to: CMTime(seconds: start, preferredTimescale: 1000), completionHandler: nil) }
         if let k = keep { av = k.av; av.replaceCurrentItem(with: item) } else { av = AVPlayer(playerItem: item) }
         super.init()
         target = start
@@ -142,7 +144,23 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         if av.allowsExternalPlayback && line > 0 { lines(line) }
         if let l = soundLater { soundLater = nil; sound(l.0, l.1) }
         // A jump may have been asked for while it was opening.
-        seek(target ?? start)
+        let to = target ?? start
+        if av.allowsExternalPlayback && to > 1 {
+            // On a TV it starts only when the place is reached (or after three seconds, whatever the TV says).
+            holds = true
+            seek(to) { [weak self] in self?.letGo() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.letGo() }
+            return
+        }
+        seek(to)
+        if !paused { play() }
+    }
+
+    /// The film waits for its place (TV).
+    private var holds = false
+    private func letGo() {
+        if !holds || gone || over != nil { return }
+        holds = false
         if !paused { play() }
     }
 
@@ -157,10 +175,10 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     func play() {
         paused = false
         av.defaultRate = Float(speed)
-        if placed { av.play() }
+        if placed && !holds { av.play() }
     }
     func pause() { paused = true; av.pause() }
-    func rate(_ r: Double) { speed = r; av.defaultRate = Float(r); if placed && !paused { av.rate = Float(r) } }
+    func rate(_ r: Double) { speed = r; av.defaultRate = Float(r); if placed && !paused && !holds { av.rate = Float(r) } }
     func mute(_ on: Bool) { av.isMuted = on }
     func volume(_ v: Double) { av.volume = Float(max(0, min(100, v)) / 100) }
     func sound(_ aid: Int) { sound(aid) { _ in } }
@@ -212,13 +230,14 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
             }
         }
     }
-    func seek(_ t: Double) {
+    func seek(_ t: Double) { seek(t, {}) }
+    private func seek(_ t: Double, _ done: @escaping () -> Void) {
         target = max(0, t); sent = Date()
         guard placed else { return }
         seekNo += 1
         let n = seekNo
         av.seek(to: CMTime(seconds: max(0, t), preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            DispatchQueue.main.async { if let s = self, s.seekNo == n { s.target = nil } }
+            DispatchQueue.main.async { if let s = self, s.seekNo == n { s.target = nil; done() } }
         }
     }
     func close() {

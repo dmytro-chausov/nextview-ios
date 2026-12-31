@@ -144,7 +144,7 @@ enum Shims {
             max='';if(ok.length)only='v'+Math.max.apply(null,ok);else none=true;
           }
         }
-        const c=to+'cut/'+tok+'/master.m3u8?a='+(each?opened:a)+(each?'&all=1&num='+aid:'')+(asIs?'':'&no=hevc')+(only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs;
+        const c=to+'cut/'+tok+'/master.m3u8?a='+(each?opened:a)+(each?'&all=1&num='+aid:'')+(asIs?'':'&no=hevc')+(only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs+(at>1?'&from='+at.toFixed(2):'');
         // (cut in HEVC only and the TV does not take it: the server converts the film itself)
         if(!none&&(asIs||(await fetch(c,{credentials:'same-origin'})).ok))return c;
         aid=+a+1;q.delete('audio');if(less)q.set('q','h'+only.slice(1));else q.delete('q');
