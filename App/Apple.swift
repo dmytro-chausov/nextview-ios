@@ -203,6 +203,23 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
             .contains { $0.hasPrefix(begins) }
     }
     func subtitles(_ sid: Int) {}  // (the page draws them)
+    // The list for a TV may hold the film several times, one after the other: a new size, sound or subtitle is a jump into the next copy.
+    var copies = 1
+    private(set) var copy = 0
+    private var long: Double { let d = item.duration.seconds; return copies > 1 && d.isFinite && d > 0 ? d / Double(copies) : 0 }
+    private var base: Double { Double(copy) * long }
+    func jump(to k: Int) {
+        guard placed, !gone, over == nil, k > copy, k < copies, long > 0 else { return }
+        let at = position
+        copy = k
+        seek(at)
+    }
+    /// The end of the film inside such a list: iOS would go on with the next copy.
+    func copyEnds() -> Bool {
+        guard placed, target == nil, long > 1, av.currentTime().seconds - base >= long - 0.35 else { return false }
+        av.pause(); finish(.ended, "")
+        return true
+    }
     /// The subtitles a TV shows (AirPlay): they are in the list itself, their names begin with their place ("2. English").
     func lines(_ n: Int) {
         line = n; lineNo += 1
@@ -236,7 +253,8 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         guard placed else { return }
         seekNo += 1
         let n = seekNo
-        av.seek(to: CMTime(seconds: max(0, t), preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        let to = long > 0 ? base + min(max(0, t), long - 0.5) : max(0, t)
+        av.seek(to: CMTime(seconds: to, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             DispatchQueue.main.async { if let s = self, s.seekNo == n { s.target = nil; done() } }
         }
     }
@@ -260,7 +278,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     var position: Double {
         if let t = target { return t }
         let t = av.currentTime().seconds
-        return t.isFinite ? max(0, t) : 0
+        return t.isFinite ? max(0, long > 0 ? min(t - base, long) : t) : 0
     }
     var ready: Bool {
         if !seen && placed && target == nil && (view.film.isReadyForDisplay || (external && av.timeControlStatus != .waitingToPlayAtSpecifiedRate)) { seen = true }
@@ -270,12 +288,12 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     var external: Bool { !gone && av.isExternalPlaybackActive }
     var moving: Bool { target != nil }
     var runs: Bool { target == nil && av.timeControlStatus == .playing }
-    var duration: Double { let d = item.duration.seconds; return d.isFinite ? max(0, d) : 0 }
+    var duration: Double { if long > 0 { return long }; let d = item.duration.seconds; return d.isFinite ? max(0, d) : 0 }
     var loadedTo: Double {
         let p = position
         for v in item.loadedTimeRanges {
             let r = v.timeRangeValue
-            if r.start.seconds <= p + 0.5 && r.end.seconds >= p { return r.end.seconds }
+            if r.start.seconds - base <= p + 0.5 && r.end.seconds - base >= p { return long > 0 ? min(long, r.end.seconds - base) : r.end.seconds }
         }
         return p
     }

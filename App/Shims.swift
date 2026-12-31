@@ -92,11 +92,14 @@ enum Shims {
     /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted;
     /// `so`: the subtitles come so many tenths of a second later, null = none (they are in the list: a TV shows only what is in the stream);
     /// `burn`: the subtitle the server draws into the picture ("emb-2", "side-123"), '' = none: the film is then converted, in Full HD unless a size is picked;
+    /// `stage`: "name/0" = the film several times in one list (server 0.0.96), so that a change is only a jump: "name/3" = the address that
+    /// gives the 4th copy what is asked for now; '' = not that way;
     /// `all`: every sound track in the list;
     /// `size`: [height, kbit/s, the largest height on Auto, the width of the picture the phone showed], 0 = any;
     /// a 4K picture never goes to the TV (2K arrived there, 4K stayed black): it gets a smaller size of the film; `tv`: a name for this TV, so that the server converts a film for it only once.
     static let signed = #"""
     try{
+      if(!window.NextViewStage)stage='';
       const u=new URL(url,location.href),q=u.searchParams,subs=so===null?'':burn?'&burn='+burn+'&so='+so:'&subs=1&so='+so;
       if(u.host!==location.host)return /\.m3u8$/i.test(u.pathname)?u.href:'';
       let m=u.pathname.match(/^(.*\/apps\/nextview\/api)\/cast\/(\w+)\/([^\/]+)/),base,kind='',tok;
@@ -113,7 +116,7 @@ enum Shims {
       }
       if(!tok)return '';
       const z=size[0],top=size[2];
-      if(kind==='abr'&&!burn){if(z)q.set('max',z);if(so!==null){q.set('subs','1');q.set('so',so)}return u.href}
+      if(kind==='abr'&&!burn&&!stage){if(z)q.set('max',z);if(so!==null){q.set('subs','1');q.set('so',so)}return u.href}
       if(kind==='abr'&&z)q.set('q','h'+z);
       const to=location.origin+base+'/cast/';
       if(kind==='cut'){
@@ -127,7 +130,7 @@ enum Shims {
           if(n)a=String(+n[1]%500);
         }
         // The size picked on the page, by its place in the film's list; on Auto up to the largest one the page allows.
-        let only=q.get('only')||'',max=q.get('max')||'',less=false,less2=false,none=!!burn;
+        let only=q.get('only')||'',max=q.get('max')||'',less=false,less2=false,none=!!(burn||stage);
         {
           const l=(await(await fetch(u.href,{credentials:'same-origin'})).text()).split('\n'),v=[];
           l.forEach(function(x,i){if(x.indexOf('#EXT-X-STREAM-INF:')!==0)return;
@@ -151,20 +154,21 @@ enum Shims {
         const c=to+'cut/'+tok+'/master.m3u8?a='+(each?opened:a)+(each?'&all=1&num='+aid:'')+(asIs?'':'&no=hevc')+(less2?'&max='+only.slice(1):only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs+(at>1?'&from='+at.toFixed(2):'');
         // (cut in HEVC only and the TV does not take it: the server converts the film itself)
         if(!none&&(asIs||(await fetch(c,{credentials:'same-origin'})).ok))return c;
-        aid=+a+1;q.delete('audio');if(burn)only?q.set('q','h'+only.slice(1)):q.delete('q');else if(less)q.set('q','h'+only.slice(1));else q.delete('q');
+        aid=+a+1;q.delete('audio');if(burn||stage)only?q.set('q','h'+only.slice(1)):q.delete('q');else if(less)q.set('q','h'+only.slice(1));else q.delete('q');
       }
       // How large the film is: what the phone showed, or what the server says.
       let how=q.get('q')||'original',wide=size[3]||0;
       const pick=+(how.match(/^h(\d+)$/)||[])[1]||0;
-      if(!pick&&wide<=2600){
+      if(!pick&&wide<=2600&&!stage){
         const f=id||(u.pathname.match(/\/api\/\w+\/(\d+)(?:\/|$)/)||[])[1];
         if(f)try{const r=await fetch(base+'/media/'+f,{credentials:'same-origin',headers:{requesttoken:OC.requestToken,Accept:'application/json'}});
           if(r.ok){const i=await r.json();wide=Math.max(wide,i.width||0,(i.height||0)*16/9)}}catch(e){}
       }
       // The second try (not as it is): never more than Full HD.
-      if(pick?pick>(asIs?1440:1080):!asIs||burn||wide>2600)how='h1080';
+      if(pick?pick>(asIs?1440:1080):!asIs||burn||stage||wide>2600)how='h1080';
+      if(size[4]&&+how.slice(1)>size[4])how='h'+size[4];
       const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
-      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(how)+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
+      return to+(stage?'stage/'+tok+'/'+(/\/0$/.test(stage)?stage.slice(0,-2)+'/index.m3u8':stage+'/set'):'hls/'+tok+'/index.m3u8')+'?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(how)+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
     }catch(e){return ''}
     """#
 
