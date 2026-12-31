@@ -9,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          (cd lab && python3 -m http.server 8009 --bind 127.0.0.1 >/dev/null 2>&1 &)
-          swiftc lab/stage.swift -o st
+          (python3 lab/slow.py &)
+          sleep 1
+          swiftc lab/m/main.swift lab/Meter.swift -o st
           perl -e 'alarm 100; exec @ARGV' ./st
