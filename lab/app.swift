@@ -17,16 +17,14 @@ class D: UIResponder, UIApplicationDelegate {
         window = UIWindow(frame: UIScreen.main.bounds); let vc = UIViewController(); window!.rootViewController = vc; window!.makeKeyAndVisible()
         web = WKWebView(frame: vc.view.bounds); vc.view.addSubview(web)
         Task { @MainActor in
-            for (k, name) in ["plain", "with the page's cookies", "own Cookie header", "empty cookie list"].enumerated() {
+            for (k, name) in ["plain", "all in the shared store"].enumerated() {
                 for c in await all() { await WKWebsiteDataStore.default().httpCookieStore.deleteCookie(c) }
                 HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
                 await nap(1)
                 web.load(URLRequest(url: URL(string: B + "/page")!)); await nap(3)
                 await mark("\(k) before: " + name)
-                var opt: [String: Any] = [:]
-                if k == 1 { opt[AVURLAssetHTTPCookiesKey] = await all() }
-                if k == 2 { opt["AVURLAssetHTTPHeaderFieldsKey"] = ["Cookie": "none=1"] }
-                if k == 3 { opt[AVURLAssetHTTPCookiesKey] = [HTTPCookie]() }
+                let opt: [String: Any] = [:]
+                if k == 1 { for c in await all() { HTTPCookieStorage.shared.setCookie(c) } }
                 av = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: URL(string: B + "/master.m3u8?k=\(k)")!, options: opt))); av!.isMuted = true; av!.play()
                 await nap(6); say("status \(av!.currentItem!.status.rawValue) at \(av!.currentTime().seconds)"); av!.replaceCurrentItem(with: nil); await nap(1)
                 await mark("\(k) after: " + name)

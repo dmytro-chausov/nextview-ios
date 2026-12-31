@@ -1,9 +1,9 @@
 name: lab
-on: push
+on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
   cookies:
-    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -19,3 +19,13 @@ jobs:
           xcrun simctl install "$UDID" Lab.app
           perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$UDID" lab.cookies | grep APP || true
           grep SRV srv.log | grep -v "_0[0-9][2-9]\|_01" 
+  sound:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          (python3 lab/snd.py > srv.log 2>&1 &)
+          swiftc lab/snd.swift -o snd
+          perl -e 'alarm 60; exec @ARGV' ./snd || true
+          cut -c1-60 srv.log
