@@ -88,7 +88,8 @@ enum Shims {
     """#
 
     /// The address of the film a TV can open without a login (AirPlay): the server signs one for the film, valid for 12 hours;
-    /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second).
+    /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second),
+    /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted.
     static let signed = #"""
     try{
       const u=new URL(url,location.href),q=u.searchParams;
@@ -116,10 +117,13 @@ enum Shims {
           const l=t.split('\n').filter(function(x){return x.indexOf('#EXT-X-MEDIA:')===0&&x.indexOf('TYPE=AUDIO')>0})[aid-1]||'',n=l.match(/URI="[^"]*\/a(\d+)\/index/);
           if(n)a=String(+n[1]%500);
         }
-        return to+'cut/'+tok+'/master.m3u8?a='+a+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'');
+        const c=to+'cut/'+tok+'/master.m3u8?a='+a+(asIs?'':'&no=hevc')+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'');
+        // (cut in HEVC only and the TV does not take it: the server converts the film itself)
+        if(asIs||(await fetch(c,{credentials:'same-origin'})).ok)return c;
+        aid=+a+1;q.delete('audio');q.delete('q');
       }
       const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
-      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s);
+      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9';
     }catch(e){return ''}
     """#
 

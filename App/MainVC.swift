@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.5.9"
+let appVersion = "0.6.0"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -155,9 +155,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         dim.isHidden = true; glow.isHidden = true
 
         film.js = { [weak self] s in self?.js(s) }
-        film.signed = { [weak self] url, id, aid, at, done in
+        film.signed = { [weak self] url, id, aid, at, asIs, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
-            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at], in: nil, in: .page) { r in
+            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs], in: nil, in: .page) { r in
                 if case .success(let v) = r, let a = v as? String, !a.isEmpty { done(a) } else { done(nil) }
             }
         }

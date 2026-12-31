@@ -63,10 +63,10 @@ final class Film: NSObject {
     private var note = "opening"
     private var remoteSet = false
     // AirPlay to a TV: the film goes there by a signed address, in iOS' own player.
-    private var fileId = 0, tvRoute = false, tvBad = false, tvNo = 0, tvAlone: Date?
+    private var fileId = 0, tvRoute = false, tvBad = false, tvPlain = false, tvNo = 0, tvAlone: Date?
     private var tv = false // what plays now is the TV's own address
-    /// (address the page gave, the film's number, sound track, second) -> an address a TV can open without a login, or nil.
-    var signed: (String, Int, Int, Double, @escaping (String?) -> Void) -> Void = { _, _, _, _, done in done(nil) }
+    /// (address the page gave, the film's number, sound track, second, HEVC and HDR as they are?) -> an address a TV can open without a login, or nil.
+    var signed: (String, Int, Int, Double, Bool, @escaping (String?) -> Void) -> Void = { _, _, _, _, _, done in done(nil) }
     var authFailed = false
 
     override init() {
@@ -209,7 +209,7 @@ final class Film: NSObject {
     @objc private func routeLook() {
         let on = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } && !UIScreen.main.isCaptured
         if on == tvRoute { return }
-        tvRoute = on; tvBad = false
+        tvRoute = on; tvBad = false; tvPlain = false
         guard let p = player else { return }
         ev(on ? "AirPlay is on" : "AirPlay is off")
         if on { toTv() } else if tv { open(curUrl, wantAid, position(p), !wantPlay); tell() }
@@ -221,20 +221,23 @@ final class Film: NSObject {
         guard tvRoute, !tvBad, let p = player, !curUrl.isEmpty else { return }
         tvNo += 1
         let no = tvNo, url = curUrl
-        signed(url, fileId, wantAid, position(p)) { [weak self] s in
+        let asIs = !tvPlain
+        signed(url, fileId, wantAid, position(p), asIs) { [weak self] s in
             guard let self = self, self.tvNo == no, self.tvRoute, self.curUrl == url, let p = self.player else { return }
             guard let s = s, let u = URL(string: s), u.host != nil else { self.tvBad = true; self.ev("AirPlay: no address for the TV"); return }
-            self.ev("AirPlay: the film goes to the TV")
+            self.ev("AirPlay: the film goes to the TV" + (asIs ? "" : ", made into H.264"))
             self.open(url, self.wantAid, self.position(p), !self.wantPlay, onTv: u)
             self.tell()
         }
     }
 
     /// It does not work there: back to the usual way (the sound still goes where iOS sends it).
-    private func tvFailed(_ why: String) {
+    /// First it is tried with the picture as it is in the film (HEVC, HDR: no work for the server); a TV that cannot show that
+    /// gets it made into H.264.
+    private func tvFailed(_ why: String, speaker: Bool = false) {
         guard let p = player else { return }
         ev("AirPlay: " + why)
-        tvBad = true
+        if !speaker && !tvPlain { tvPlain = true } else { tvBad = true }
         open(curUrl, wantAid, position(p), !wantPlay)
         tell()
     }
@@ -244,7 +247,7 @@ final class Film: NSObject {
         a.view.onTv(a.external)
         if a.external || !seen { tvAlone = nil; return true }
         if tvAlone == nil { tvAlone = Date() }
-        if Date().timeIntervalSince(tvAlone!) > 8 { tvFailed("it takes only the sound"); return false }
+        if Date().timeIntervalSince(tvAlone!) > 8 { tvFailed("it takes only the sound", speaker: true); return false }
         return true
     }
 
