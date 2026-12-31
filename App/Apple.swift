@@ -296,6 +296,17 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         return String(format: "%.1f fps, lost %d, stalls %d", fps, lost, stalls) + (e.map { String(format: ", list %.1f of %.1f Mbit/s", max(0, $0.indicatedBitrate) / 1e6, max(0, $0.observedBitrate) / 1e6) } ?? "")
     }
 
+    /// For the TV's log: what the connection brings and what the player waits for.
+    func tvFacts() -> String {
+        let e = item.accessLog()?.events.last
+        return "\(Int(size.width))x\(Int(size.height)), " + String(format: "%.0f s ahead", max(0, loadedTo - position))
+            + (e.map { String(format: ", needs %.1f, comes %.1f Mbit/s, stalls %d", max(0, $0.indicatedBitrate) / 1e6, max(0, $0.observedBitrate) / 1e6, max(0, $0.numberOfStalls)) } ?? "")
+            + (av.reasonForWaitingToPlay.map { ", waits: " + $0.rawValue.replacingOccurrences(of: "AVPlayerWaiting", with: "") } ?? "")
+    }
+    func errors() -> [String] {
+        (item.errorLog()?.events ?? []).map { "\($0.errorStatusCode) \($0.errorDomain) \($0.errorComment ?? "")" }
+    }
+
     // MARK: the small window
 
     /// It is the film that is seen now: only this one may have the small window. It opens with its button only; without it the sound goes on when the app is left.

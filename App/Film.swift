@@ -237,6 +237,7 @@ final class Film: NSObject {
     @objc private func routeLook() {
         let on = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } && !UIScreen.main.isCaptured
         if on == tvRoute { return }
+        if !on || player == nil { tvSay(on ? "AirPlay is on, no film" : "AirPlay is off, the sound goes to: " + AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ", ")) }
         tvRoute = on; tvBad = false; tvPlain = false; tvBare = false; tvGood = false; tvGoodAt = nil
         guard let p = player else {
             if !on && !curUrl.isEmpty { open(curUrl, wantAid, tvAt, !wantPlay); tell() } // (it was on its way to the TV)
@@ -270,6 +271,8 @@ final class Film: NSObject {
             var made = ask
             if ask.all && !s.contains("&num=") { made.all = false; self.tvOneSound = true }
             self.tvMade = made
+            self.tvSay("asked for: " + self.tvKind(u))
+            self.tvWas = ""; self.tvStood = nil; self.tvErrs = 0; self.tvSaid = Date()
             self.open(url, self.wantAid, at, !self.wantPlay, onTv: u)
             self.tvLines()
             if made.all, let a = self.player as? Apple { self.tvSound(a) }
@@ -381,6 +384,38 @@ final class Film: NSObject {
         let f = DateFormatter(); f.dateFormat = "mm:ss.S"
         events.append(f.string(from: Date()) + " " + what + (player.map { String(format: " @%.1f", position($0)) } ?? ""))
         if events.count > 10 { events.removeFirst() }
+        if tvRoute || tv { tvSay(what) }
+    }
+
+    // What happened with the TV, for "Copy" in the statistics: kept until the next films too, and after a restart of the app. No addresses.
+    private var tvLog: [String] = UserDefaults.standard.stringArray(forKey: "tvLog") ?? []
+    private var tvWas = "", tvStood: Date?, tvErrs = 0, tvSaid = Date.distantPast
+    private func tvSay(_ what: String) {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "dd.MM HH:mm:ss"
+        let clean = what.replacingOccurrences(of: #"\w+://\S+"#, with: "(address)", options: .regularExpression)
+        tvLog.append(f.string(from: Date()) + " " + String(clean.prefix(260)) + (player.map { String(format: " @%.0f s", position($0)) } ?? ""))
+        if tvLog.count > 60 { tvLog.removeFirst(tvLog.count - 60) }
+        UserDefaults.standard.set(tvLog, forKey: "tvLog")
+    }
+
+    /// What was asked for, without the address itself.
+    private func tvKind(_ u: URL) -> String {
+        let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let kind = u.pathComponents.drop { $0 != "cast" }.dropFirst().first ?? "other"
+        return kind + " " + q.filter { ["q", "only", "max", "a", "audio", "all", "num", "caps", "no", "subs"].contains($0.name) }.map { $0.name + "=" + ($0.value ?? "") }.joined(separator: " ") + " (phone showed \(srcW) wide)"
+    }
+
+    /// Four times a second while the film is for the TV: only changes are written down, and a line on the connection now and then.
+    private func tvWatch(_ a: Apple) {
+        let now = (a.external ? "the picture is on the TV" : "no picture on the TV") + ", " + a.state.rawValue
+        if now != tvWas { tvWas = now; tvSay(now + (seen ? "" : ", not ready yet") + " · " + a.tvFacts()) }
+        let still = stands(a)
+        if still > 1.5 && tvStood == nil { tvStood = Date().addingTimeInterval(-still); tvSay("the film stands · " + a.tvFacts()) }
+        if still == 0, let t = tvStood { tvStood = nil; if wantPlay && a.runs { tvSay(String(format: "goes on after %.0f s", Date().timeIntervalSince(t))) } }
+        let e = a.errors()
+        if e.count < tvErrs { tvErrs = 0 }
+        if e.count > tvErrs { e.suffix(min(3, e.count - tvErrs)).forEach { tvSay("error: " + $0) }; tvErrs = e.count }
+        if Date().timeIntervalSince(tvSaid) > 300 { tvSaid = Date(); if a.external && a.runs { tvSay("runs · " + a.tvFacts()) } }
     }
 
     private func canNext() -> Bool {
@@ -842,6 +877,7 @@ final class Film: NSObject {
         let pos = position(p)
         let dur = p.duration
         if !seen {
+            if tv, let a = p as? Apple { tvWatch(a) }
             if p.ready {
                 seen = true; note = "ready"
                 applyVolume()
@@ -860,7 +896,7 @@ final class Film: NSObject {
                 return
             }
         }
-        if tv, let a = p as? Apple, !tvLook(a) { return }
+        if tv, let a = p as? Apple { tvWatch(a); if !tvLook(a) { return } }
         if let a = p as? Apple { // paused or started without the page: the small window's own button, headphones pulled out
             if Date().timeIntervalSince(toldAt) > 1 && !interrupted && (a.stoppedOutside || a.startedOutside) { outside += 1 } else { outside = 0 }
             if outside >= 3 { outside = 0; setPause(a.stoppedOutside) }
@@ -899,6 +935,7 @@ final class Film: NSObject {
         let have = p.loadedTo
         let net = AuthProxy.shared.speed().map { String(format: " · %.1f Mbit/s, %.0f s ahead", $0 / 1000, max(0, have - pos)) } ?? ""
         let info = "\(note) · \(p.name) in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty ? "" : " · " + facts) + " · " + (free ? "auto" : auto ? "auto by the app" : "fixed") + " \(want.h)p" + (AuthProxy.shared.ladder(of: p.url).map { " of " + $0.all.map { "\($0.h)p " + String(format: "%.1f", Double($0.kbps) / 1000) }.joined(separator: ", ") } ?? "") + net + AuthProxy.shared.status() + " · app \(appVersion)" + (p is Apple || MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
+            + (tvLog.isEmpty ? "" : " · TV log:\n" + tvLog.joined(separator: "\n"))
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(waits ? "true" : "false"),buffered:\(max(pos, have)),seen:\(seen ? "true" : "false"),tv:\(tv ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
@@ -962,10 +999,12 @@ final class Film: NSObject {
     /// in the Control Centre), this is a try. Not in a talk: that has its own sound.
     private func tvLeave(after: Double) {
         offWork?.cancel(); offWork = nil
+        if wasTv { tvSay("the film is closed") }
         if !wasTv || !tvRoute { return }
         let w = DispatchWorkItem { [weak self] in
             guard let s = self, s.player == nil, s.tvRoute else { return }
             s.offWork = nil; s.wasTv = false
+            s.tvSay("the phone lets go of the TV")
             Sound.letGo { [weak self] in self?.player == nil }
         }
         offWork = w
