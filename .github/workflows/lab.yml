@@ -2,30 +2,12 @@ name: lab
 on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
-  cookies:
-    strategy: { fail-fast: false, matrix: { os: [macos-26] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/'); xcrun simctl list devices available | grep -m1 -B1 iPhone
-          xcrun simctl boot "$UDID" &
-          mkdir Lab.app; cp lab/Info.plist Lab.app/
-          xcrun -sdk iphonesimulator swiftc -target arm64-apple-ios17.0-simulator lab/app.swift -o Lab.app/Lab
-          codesign -s - Lab.app
-          wait; xcrun simctl bootstatus "$UDID" -b >/dev/null
-          (python3 lab/srv.py > srv.log 2>&1 &)
-          xcrun simctl install "$UDID" Lab.app
-          perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$UDID" lab.cookies | grep APP || true
-          grep SRV srv.log | grep -v "_0[0-9][2-9]\|_01" 
-  sound:
+  start:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: |
-          (python3 lab/snd.py > srv.log 2>&1 &)
-          swiftc lab/snd.swift -o snd
-          perl -e 'alarm 60; exec @ARGV' ./snd || true
-          cut -c1-60 srv.log
+          (cd lab && python3 -m http.server 8009 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          swiftc lab/start.swift -o st
+          perl -e 'alarm 100; exec @ARGV' ./st
