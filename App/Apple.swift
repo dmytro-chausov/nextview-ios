@@ -298,10 +298,12 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
 
     /// For the TV's log: what the connection brings and what the player waits for.
     func tvFacts() -> String {
-        let e = item.accessLog()?.events.last
-        return "\(Int(size.width))x\(Int(size.height)), " + String(format: "%.0f s ahead", max(0, loadedTo - position))
-            + (e.map { String(format: ", needs %.1f, comes %.1f Mbit/s, stalls %d", max(0, $0.indicatedBitrate) / 1e6, max(0, $0.observedBitrate) / 1e6, max(0, $0.numberOfStalls)) } ?? "")
-            + (av.reasonForWaitingToPlay.map { ", waits: " + $0.rawValue.replacingOccurrences(of: "AVPlayerWaiting", with: "") } ?? "")
+        var out = "\(Int(size.width))x\(Int(size.height)), " + String(format: "%.0f s ahead", max(0, loadedTo - position))
+        if let e = item.accessLog()?.events.last {
+            out += String(format: ", needs %.1f, comes %.1f Mbit/s, stalls %d", max(0, e.indicatedBitrate) / 1e6, max(0, e.observedBitrate) / 1e6, max(0, e.numberOfStalls))
+        }
+        if let w = av.reasonForWaitingToPlay { out += ", waits: " + w.rawValue.replacingOccurrences(of: "AVPlayerWaiting", with: "") }
+        return out
     }
     func errors() -> [String] {
         (item.errorLog()?.events ?? []).map { "\($0.errorStatusCode) \($0.errorDomain) \($0.errorComment ?? "")" }

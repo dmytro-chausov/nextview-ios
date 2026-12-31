@@ -402,7 +402,9 @@ final class Film: NSObject {
     private func tvKind(_ u: URL) -> String {
         let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let kind = u.pathComponents.drop { $0 != "cast" }.dropFirst().first ?? "other"
-        return kind + " " + q.filter { ["q", "only", "max", "a", "audio", "all", "num", "caps", "no", "subs"].contains($0.name) }.map { $0.name + "=" + ($0.value ?? "") }.joined(separator: " ") + " (phone showed \(srcW) wide)"
+        let names: Set<String> = ["q", "only", "max", "a", "audio", "all", "num", "caps", "no", "subs"]
+        let parts: [String] = q.filter { names.contains($0.name) }.map { "\($0.name)=\($0.value ?? "")" }
+        return "\(kind) \(parts.joined(separator: " ")) (phone showed \(srcW) wide)"
     }
 
     /// Four times a second while the film is for the TV: only changes are written down, and a line on the connection now and then.
@@ -934,8 +936,8 @@ final class Film: NSObject {
         let waits = seeking || stands(p) > 0.7 // the page shows its wheel and holds its clock
         let have = p.loadedTo
         let net = AuthProxy.shared.speed().map { String(format: " · %.1f Mbit/s, %.0f s ahead", $0 / 1000, max(0, have - pos)) } ?? ""
-        let info = "\(note) · \(p.name) in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty ? "" : " · " + facts) + " · " + (free ? "auto" : auto ? "auto by the app" : "fixed") + " \(want.h)p" + (AuthProxy.shared.ladder(of: p.url).map { " of " + $0.all.map { "\($0.h)p " + String(format: "%.1f", Double($0.kbps) / 1000) }.joined(separator: ", ") } ?? "") + net + AuthProxy.shared.status() + " · app \(appVersion)" + (p is Apple || MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
-            + (tvLog.isEmpty ? "" : " · TV log:\n" + tvLog.joined(separator: "\n"))
+        var info = "\(note) · \(p.name) in the app: \(p.state.rawValue) \(Int(Date().timeIntervalSince(opened)))s" + (facts.isEmpty ? "" : " · " + facts) + " · " + (free ? "auto" : auto ? "auto by the app" : "fixed") + " \(want.h)p" + (AuthProxy.shared.ladder(of: p.url).map { " of " + $0.all.map { "\($0.h)p " + String(format: "%.1f", Double($0.kbps) / 1000) }.joined(separator: ", ") } ?? "") + net + AuthProxy.shared.status() + " · app \(appVersion)" + (p is Apple || MpvLog.shared.tail().isEmpty ? "" : " · log: " + MpvLog.shared.tail())
+        if !tvLog.isEmpty { info += " · TV log:\n" + tvLog.joined(separator: "\n") }
         let noteJs = (try? JSONSerialization.data(withJSONObject: [info])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         let evJs = (try? JSONSerialization.data(withJSONObject: events)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let s = "window.__nvState&&window.__nvState({position:\(pos),at:\(at),paused:\(wantPlay ? "false" : "true"),speed:\(Double(speed)),duration:\(dur),pauseSeq:\(pauseSeq),seekSeq:\(seekSeq),seeking:\(waits ? "true" : "false"),buffered:\(max(pos, have)),seen:\(seen ? "true" : "false"),tv:\(tv ? "true" : "false"),width:\(Int(size.width)),height:\(Int(size.height)),frames:\(frames.shown),dropped:\(frames.lost),ev:\(evJs),note:\(noteJs)})"
