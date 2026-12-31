@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.5.8"
+let appVersion = "0.5.9"
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -155,6 +155,12 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         dim.isHidden = true; glow.isHidden = true
 
         film.js = { [weak self] s in self?.js(s) }
+        film.signed = { [weak self] url, id, aid, at, done in
+            guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
+            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at], in: nil, in: .page) { r in
+                if case .success(let v) = r, let a = v as? String, !a.isEmpty { done(a) } else { done(nil) }
+            }
+        }
         film.webWidth = { [weak self] in self?.web.bounds.width ?? 0 }
         film.onLook = { [weak self] in self?.look() }
         film.hostBounds = { [weak self] in self?.filmHost.bounds ?? .zero }
@@ -168,6 +174,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         volumeView.alpha = 0.01
         view.addSubview(volumeView)
         routePicker.alpha = 0.01
+        routePicker.prioritizesVideoDevices = true
         view.addSubview(routePicker)
         volObs = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] _, ch in
             let v = Int(((ch.newValue ?? 0) * 100).rounded())

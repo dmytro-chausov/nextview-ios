@@ -62,6 +62,11 @@ final class Film: NSObject {
     private var hideWork: DispatchWorkItem?
     private var note = "opening"
     private var remoteSet = false
+    // AirPlay to a TV: the film goes there by a signed address, in iOS' own player.
+    private var fileId = 0, tvRoute = false, tvBad = false, tvNo = 0, tvAlone: Date?
+    private var tv = false // what plays now is the TV's own address
+    /// (address the page gave, the film's number, sound track, second) -> an address a TV can open without a login, or nil.
+    var signed: (String, Int, Int, Double, @escaping (String?) -> Void) -> Void = { _, _, _, _, done in done(nil) }
     var authFailed = false
 
     override init() {
@@ -77,6 +82,8 @@ final class Film: NSObject {
         c.addObserver(self, selector: #selector(asleep), name: UIApplication.didEnterBackgroundNotification, object: nil)
         c.addObserver(self, selector: #selector(awake), name: UIApplication.didBecomeActiveNotification, object: nil)
         c.addObserver(self, selector: #selector(interruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        c.addObserver(self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification, object: nil)
+        c.addObserver(self, selector: #selector(routeChanged), name: UIScreen.capturedDidChangeNotification, object: nil)
         view.backgroundColor = .black
         view.isHidden = true
         view.clipsToBounds = true
@@ -99,6 +106,7 @@ final class Film: NSObject {
         let aid = (o["aid"] as? NSNumber)?.intValue ?? 0
         playId = (o["id"] as? NSNumber)?.intValue ?? 0
         title = (o["title"] as? String) ?? title
+        fileId = (o["fileId"] as? NSNumber)?.intValue ?? 0
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         asked = FilmSize(h: max(0, (o["vsize"] as? NSNumber)?.intValue ?? 0), kbps: max(0, (o["vkbps"] as? NSNumber)?.intValue ?? 0), top: max(0, (o["vmax"] as? NSNumber)?.intValue ?? 0))
         if url != curUrl { level = nil; steer = false }
@@ -115,6 +123,7 @@ final class Film: NSObject {
         let now = position(p)
         let here = abs(start - now) < 4
         if wantPlay == paused { wantPlay = !paused; toldAt = Date(); if paused { p.pause() } else { p.play() } }
+        if tv && url == curUrl { cur = want } // (the TV picks the size itself)
         if here && url == curUrl && want == cur { track(aid); if inFile(p.url) { p.subtitles(wantSid) }; tell(); return }
         if here && canNext() { nextOpen(url, aid) } else { open(url, aid, here ? now : start, paused) }
         tell()
@@ -125,10 +134,10 @@ final class Film: NSObject {
     /// What the server has prepared in pieces goes to iOS' own player, everything else (MKV) to mpv.
     private func native(_ url: String) -> Bool { isList(url) && !refused.contains(url) }
 
-    private func make(_ u: URL, _ url: String, start: Double, aid: Int, waiting: Bool, silent: Bool) -> (Engine, UIView) {
-        if native(url) {
+    private func make(_ u: URL, _ url: String, start: Double, aid: Int, waiting: Bool, silent: Bool, tv: Bool = false) -> (Engine, UIView) {
+        if tv || native(url) {
             let v = AppleView(frame: view.bounds)
-            let p = Apple(u, view: v, start: start, paused: waiting, silent: silent, speed: Double(speed), volume: volume)
+            let p = Apple(u, view: v, start: start, paused: waiting, silent: silent, speed: Double(speed), volume: volume, tv: tv)
             p.onState = { [weak self] m in self?.changed(m) }
             p.onWindow = { [weak self, weak p] open, back, why in
                 guard let self = self, let p = p, self.player === p else { return }
@@ -151,8 +160,9 @@ final class Film: NSObject {
     private func address(_ url: String) -> URL? { URL(string: url.replacingOccurrences(of: "&amp;", with: "&")) }
 
     /// The plain way: the address is opened anew, with a short stop.
-    private func open(_ url: String, _ aid: Int, _ start: Double, _ paused: Bool) {
+    private func open(_ url: String, _ aid: Int, _ start: Double, _ paused: Bool, onTv: URL? = nil) {
         clear()
+        tv = onTv != nil; tvAlone = nil; tvNo += 1
         curUrl = url
         cur = want
         wantAid = aid; seen = false; seeking = false
@@ -160,21 +170,21 @@ final class Film: NSObject {
         note = "opening"; facts = ""
         opened = Date()
         MpvLog.shared.clear()
-        noPictureAt = url.contains("/hls/") ? 45 : 20
+        noPictureAt = tv || url.contains("/hls/") ? 45 : 20
         authFailed = false
         if view.frame.width < 2 { view.frame = hostBounds() }
         // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
         // On Auto the first size is the one the connection carried a moment ago.
         aheads = []; outside = 0
-        if native(url) { Sound.film() }
+        if tv || native(url) { Sound.film() }
         let budget = auto && level == nil ? Int((AuthProxy.shared.speed() ?? 0) / 1.4) : 0
         changedAt = Date()
-        let u = address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0, budget: budget) }
-        let (p, v) = make(u ?? URL(string: "about:blank")!, url, start: start, aid: isList(url) ? 0 : aid, waiting: paused, silent: muted)
+        let u = onTv ?? address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0, budget: budget) }
+        let (p, v) = make(u ?? URL(string: "about:blank")!, url, start: start, aid: isList(url) ? 0 : aid, waiting: paused, silent: muted, tv: tv)
         view.addSubview(v)
         player = p
         surface = v
-        (p as? Apple)?.front()
+        if !tv { (p as? Apple)?.front() }
         if u == nil { end(true, "bad address"); return }
         view.isHidden = false
         view.alpha = placed ? 1 : 0.01
@@ -183,6 +193,59 @@ final class Film: NSObject {
         timer = Timer.scheduledTimer(timeInterval: 0.25, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         setupRemote()
         place()
+        if !tv && tvRoute { toTv() }
+    }
+
+    // MARK: AirPlay to a TV
+
+    /// AirPlay is on or off. (While the whole screen is mirrored the TV shows everything anyway: nothing to do then.)
+    @objc private func routeChanged() {
+        DispatchQueue.main.async {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(self.routeLook), object: nil)
+            self.perform(#selector(self.routeLook), with: nil, afterDelay: 0.8)
+        }
+    }
+
+    @objc private func routeLook() {
+        let on = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } && !UIScreen.main.isCaptured
+        if on == tvRoute { return }
+        tvRoute = on; tvBad = false
+        guard let p = player else { return }
+        ev(on ? "AirPlay is on" : "AirPlay is off")
+        if on { toTv() } else if tv { open(curUrl, wantAid, position(p), !wantPlay); tell() }
+    }
+
+    /// The TV gets only the sound of what the app draws, and it cannot open the page's addresses: the film is opened anew
+    /// by a signed one, in iOS' own player, which hands it over to the TV.
+    private func toTv() {
+        guard tvRoute, !tvBad, let p = player, !curUrl.isEmpty else { return }
+        tvNo += 1
+        let no = tvNo, url = curUrl
+        signed(url, fileId, wantAid, position(p)) { [weak self] s in
+            guard let self = self, self.tvNo == no, self.tvRoute, self.curUrl == url, let p = self.player else { return }
+            guard let s = s, let u = URL(string: s), u.host != nil else { self.tvBad = true; self.ev("AirPlay: no address for the TV"); return }
+            self.ev("AirPlay: the film goes to the TV")
+            self.open(url, self.wantAid, self.position(p), !self.wantPlay, onTv: u)
+            self.tell()
+        }
+    }
+
+    /// It does not work there: back to the usual way (the sound still goes where iOS sends it).
+    private func tvFailed(_ why: String) {
+        guard let p = player else { return }
+        ev("AirPlay: " + why)
+        tvBad = true
+        open(curUrl, wantAid, position(p), !wantPlay)
+        tell()
+    }
+
+    /// Four times a second. A loudspeaker takes AirPlay too, but no picture: then the film stays on the phone.
+    private func tvLook(_ a: Apple) -> Bool {
+        a.view.onTv(a.external)
+        if a.external || !seen { tvAlone = nil; return true }
+        if tvAlone == nil { tvAlone = Date() }
+        if Date().timeIntervalSince(tvAlone!) > 8 { tvFailed("it takes only the sound"); return false }
+        return true
     }
 
     // MARK: time
@@ -201,7 +264,7 @@ final class Film: NSObject {
     }
 
     private func canNext() -> Bool {
-        guard let p = player, seen, !windowOpen, nextBad < 2, leaving == nil, shown, UIApplication.shared.applicationState == .active else { return false }
+        guard let p = player, seen, !tv, !windowOpen, nextBad < 2, leaving == nil, shown, UIApplication.shared.applicationState == .active else { return false }
         // Standing or nearly so: two at a time would only take the little there is from each other.
         if wantPlay && (stands(p) > 0.7 || p.loadedTo - position(p) < 5) { return false }
         let dur = p.duration
@@ -363,6 +426,7 @@ final class Film: NSObject {
     /// Another sound track of what plays now.
     private func track(_ aid: Int) {
         guard let p = player, aid > 0 else { return }
+        if tv { if aid != wantAid { wantAid = aid; toTv() }; return }
         if isList(curUrl) { // the list the player has holds one sound track only
             if aid == wantAid { return }
             ev("page: sound \(aid)")
@@ -547,7 +611,7 @@ final class Film: NSObject {
 
     /// A film that hangs for good (after a sleep of the app, a broken connection): it is opened anew at its place.
     private func rescue(_ p: Engine, _ stands: Double) -> Bool {
-        guard stands > 6, next == nil, !windowOpen, UIApplication.shared.applicationState == .active else { return false }
+        guard stands > (tv ? 25 : 6), next == nil, !windowOpen, UIApplication.shared.applicationState == .active else { return false }
         if stands < 22 && AuthProxy.shared.moving() { return false } // the connection is slow, but pieces are coming
         reopened = reopened.filter { Date().timeIntervalSince($0) < 120 }
         if reopened.count >= 4 { return false }
@@ -579,6 +643,7 @@ final class Film: NSObject {
         guard let p = player else { return }
         let away = Date().timeIntervalSince(t), at = position(p)
         if Date().timeIntervalSince(tickedAt) > 3 { slept = true }
+        if tv, let a = p as? Apple, a.external { a.picture(true); return } // the TV went on by itself
         guard slept || want != cur || !seen else {
             p.picture(true)
             if let a = p as? Apple, a.windowOpen, a.byItself { a.window(false) } // the page is seen again
@@ -595,6 +660,7 @@ final class Film: NSObject {
     private func resize() {
         sizeWork = nil
         want = wish(curUrl)
+        if tv { cur = want; return }
         guard let p = player, want != (next?.size ?? cur) else { return }
         let url = next?.url ?? curUrl, aid = next?.aid ?? wantAid
         nextDrop()
@@ -653,11 +719,13 @@ final class Film: NSObject {
                 tell(); return
             } else if Date().timeIntervalSince(opened) > 9 && lighter(p) { tell(); return
             } else if Date().timeIntervalSince(opened) > (AuthProxy.shared.moving() ? 60 : noPictureAt) {
+                if tv { tvFailed("no picture in time"); return }
                 if p is Apple { toMpv("no picture in time"); return }
                 end(true, "no picture in \(Int(noPictureAt)) s, mpv: " + p.state.rawValue + " " + MpvLog.shared.tail().replacingOccurrences(of: "\"", with: "'"))
                 return
             }
         }
+        if tv, let a = p as? Apple, !tvLook(a) { return }
         if let a = p as? Apple { // paused or started without the page: the small window's own button, headphones pulled out
             if Date().timeIntervalSince(toldAt) > 1 && !interrupted && (a.stoppedOutside || a.startedOutside) { outside += 1 } else { outside = 0 }
             if outside >= 3 { outside = 0; setPause(a.stoppedOutside) }
@@ -708,6 +776,7 @@ final class Film: NSObject {
         if let n = next, n.p === from { nextFailed(from.name + " " + from.state.rawValue); return }
         guard let p = player, p === from else { return }
         if p.state == .ended { end(false, "") }
+        else if p.state == .error && tv { tvFailed((p as? Apple)?.why ?? "error") }
         else if p.state == .error && unreachable(p) { return }
         else if let a = p as? Apple { if a.state == .error { toMpv(a.why) } }
         else if p.state == .error { end(true, "mpv: " + MpvLog.shared.tail().replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\\", with: "/")) }

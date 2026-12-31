@@ -87,6 +87,42 @@ enum Shims {
     };})();
     """#
 
+    /// The address of the film a TV can open without a login (AirPlay): the server signs one for the film, valid for 12 hours;
+    /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second).
+    static let signed = #"""
+    try{
+      const u=new URL(url,location.href),q=u.searchParams;
+      if(u.host!==location.host)return /\.m3u8$/i.test(u.pathname)?u.href:'';
+      let m=u.pathname.match(/^(.*\/apps\/nextview\/api)\/cast\/(\w+)\/([^\/]+)/),base,kind='',tok;
+      if(m){base=m[1];kind=m[2];tok=m[3]}
+      else{
+        m=u.pathname.match(/^(.*\/apps\/nextview\/api)\/(\w+)\//);
+        if(m){base=m[1];kind=m[2]}else base=OC.generateUrl('/apps/nextview/api');
+        if(kind==='tv')return /\.m3u8$/i.test(u.pathname)?u.href:'';
+        const f=id||(u.pathname.match(/\/(\d+)(?:\/|$)/)||[])[1];
+        if(!f)return '';
+        const r=await fetch(base+'/cast/token/'+f,{credentials:'same-origin',headers:{requesttoken:OC.requestToken,Accept:'application/json'}});
+        if(!r.ok)return '';
+        tok=String((await r.json()).file||'').split('?')[0].split('/').pop();
+      }
+      if(!tok)return '';
+      if(kind==='abr')return u.href;
+      const to=location.origin+base+'/cast/';
+      if(kind==='cut'){
+        let a=q.get('a')||'0';
+        if(q.get('all')==='1'&&aid>1){
+          // The list holds every sound track: the asked one is found by its place in it.
+          const t=await(await fetch(u.href,{credentials:'same-origin'})).text();
+          const l=t.split('\n').filter(function(x){return x.indexOf('#EXT-X-MEDIA:')===0&&x.indexOf('TYPE=AUDIO')>0})[aid-1]||'',n=l.match(/URI="[^"]*\/a(\d+)\/index/);
+          if(n)a=String(+n[1]%500);
+        }
+        return to+'cut/'+tok+'/master.m3u8?a='+a+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'');
+      }
+      const s=kind==='hls'||kind==='stream'?q.get('audio')||'0':String(Math.max(0,aid-1));
+      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s);
+    }catch(e){return ''}
+    """#
+
     /// The page keeps a silent <video> as its clock while the app's player shows the film. As a real sound it fought with VLC
     /// for the iPhone's sound: iOS stopped one of the two each time the other started, and the film stood and went by turns.
     /// So for that silent track the <video> becomes a clock made of code: same properties and events, no sound at all.

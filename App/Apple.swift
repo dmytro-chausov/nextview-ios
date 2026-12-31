@@ -34,6 +34,24 @@ protocol Engine: AnyObject {
 enum PlayState: String { case opening, buffering, playing, paused, ended, error, closed }
 
 final class AppleView: UIView {
+    /// "The film is on the TV", in the place of the picture.
+    private var says: UILabel?
+    func onTv(_ on: Bool) {
+        if !on { says?.isHidden = true; return }
+        if says == nil {
+            let l = UILabel(frame: bounds)
+            let t = ["ru": "Фильм идёт на телевизоре", "uk": "Відео йде на телевізорі"]
+            l.text = t[String((Locale.preferredLanguages.first ?? "en").prefix(2)).lowercased()] ?? "Playing on the TV"
+            l.textColor = UIColor(white: 1, alpha: 0.75)
+            l.font = .systemFont(ofSize: 16, weight: .semibold)
+            l.textAlignment = .center
+            l.numberOfLines = 0
+            l.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(l)
+            says = l
+        }
+        says?.isHidden = false
+    }
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var film: AVPlayerLayer { layer as! AVPlayerLayer }
 }
@@ -62,7 +80,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     private(set) var byItself = false               // it was opened by iOS, because the app went out of sight
     private var shown = 0.0, countedAt = Date(), lost = 0, stalls = 0, logAt = Date.distantPast
 
-    init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double) {
+    init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false) {
         self.url = url; self.view = view; self.paused = paused; self.speed = speed
         item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = 120
@@ -70,7 +88,8 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         av = AVPlayer(playerItem: item)
         super.init()
         target = start
-        av.allowsExternalPlayback = false // a TV cannot reach the app's little server
+        // A TV fetches the film itself: only an address it can open without a login may go there, never the app's little server.
+        av.allowsExternalPlayback = tv
         av.appliesMediaSelectionCriteriaAutomatically = false // the sound is chosen by the page
         av.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         av.isMuted = silent
@@ -132,7 +151,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     /// The app goes out of sight: the sound goes on without a picture. (iOS stops a film whose picture still hangs on the
     /// screen's layer.) The small window, when it was opened with its button, stays.
     func hide() {
-        if gone || windowOpen { return }
+        if gone || windowOpen || external { return }
         view.film.player = nil
         for t in [0.1, 0.4] {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
@@ -172,9 +191,11 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         return t.isFinite ? max(0, t) : 0
     }
     var ready: Bool {
-        if !seen && placed && target == nil && view.film.isReadyForDisplay { seen = true }
+        if !seen && placed && target == nil && (view.film.isReadyForDisplay || (external && av.timeControlStatus != .waitingToPlayAtSpecifiedRate)) { seen = true }
         return seen
     }
+    /// The picture goes to a TV now (AirPlay).
+    var external: Bool { !gone && av.isExternalPlaybackActive }
     var moving: Bool { target != nil }
     var runs: Bool { target == nil && av.timeControlStatus == .playing }
     var duration: Double { let d = item.duration.seconds; return d.isFinite ? max(0, d) : 0 }
