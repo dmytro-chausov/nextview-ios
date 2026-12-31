@@ -8,7 +8,9 @@ class D: UIResponder, UIApplicationDelegate {
     func all() async -> [HTTPCookie] { await WKWebsiteDataStore.default().httpCookieStore.allCookies() }
     func nap(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
     func mark(_ n: String) async {
-        say("--- " + n + " | web: " + (await all()).map { $0.name + "=" + $0.value }.sorted().joined(separator: " ") + " | shared: " + (HTTPCookieStorage.shared.cookies ?? []).map { $0.name + "=" + $0.value }.sorted().joined(separator: " "))
+        func list(_ c: [HTTPCookie]) -> String { let a: [String] = c.map { $0.name + "=" + $0.value }; return a.sorted().joined(separator: " ") }
+        let w: String = list(await all()), h: String = list(HTTPCookieStorage.shared.cookies ?? [])
+        say("--- \(n) | web: \(w) | shared: \(h)")
         _ = try? await web.callAsyncJavaScript("const r=await fetch('/check?'+n);return r.status", arguments: ["n": n.prefix(1) + ""], in: nil, contentWorld: .page)
     }
     func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
