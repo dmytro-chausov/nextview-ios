@@ -68,7 +68,7 @@ final class Film: NSObject {
     /// The TV has shown the film since AirPlay came on: only then is anything more tried there than the plainest way.
     private var tvGood = false, tvGoodAt: Date?
     private var tvSub = (n: 0, of: 0, shift: 0.0)     // the subtitle the page shows: its place in the list, how many, moved by seconds
-    private struct TvAsk: Equatable { var url = "", aid = 0, h = 0, kbps = 0, top = 0, subs = false, of = 0, shift = 0, all = false }
+    private struct TvAsk: Equatable { var url = "", aid = 0, h = 0, kbps = 0, top = 0, subs = false, of = 0, shift = 0, all = false, burn = "" }
     private var tvMade = TvAsk(), tvWork: DispatchWorkItem? // what the TV's address was made with; a change on its way
     private var tvAt = 0.0
     private var srcW = 0 // the widest picture of this film the phone showed: 4K goes to the TV smaller
@@ -77,8 +77,8 @@ final class Film: NSObject {
     /// The film's poster, fetched by the page (it is signed in).
     var poster: (String, @escaping (UIImage?) -> Void) -> Void = { _, done in done(nil) }
     private var tv = false // what plays now is the TV's own address
-    /// (address the page gave, the film's number, sound track, second, HEVC and HDR as they are?, subtitles in it, moved by tenths of a second (nil = none), size: height, kbit/s, the largest height on Auto; every sound track in it?) -> an address a TV can open without a login, or nil.
-    var signed: (String, Int, Int, Double, Bool, Int?, [Int], Bool, @escaping (String?) -> Void) -> Void = { _, _, _, _, _, _, _, _, done in done(nil) }
+    /// (address the page gave, the film's number, sound track, second, HEVC and HDR as they are?, subtitles in it, moved by tenths of a second (nil = none), size: height, kbit/s, the largest height on Auto; every sound track in it?, the subtitle to draw into the picture) -> an address a TV can open without a login, or nil.
+    var signed: (String, Int, Int, Double, Bool, Int?, [Int], Bool, String, @escaping (String?) -> Void) -> Void = { _, _, _, _, _, _, _, _, _, done in done(nil) }
     var authFailed = false
 
     override init() {
@@ -266,7 +266,8 @@ final class Film: NSObject {
                 if self.tv || self.player == nil { self.open(url, self.wantAid, at, !self.wantPlay); self.tell() }
                 return
             }
-            self.ev("AirPlay: the film goes to the TV" + (asIs ? "" : ", made into H.264") + (ask.subs ? ", with subtitles" : ""))
+            let how = asIs ? "" : ", made into H.264", lines = ask.burn.isEmpty ? (ask.subs ? ", with subtitles" : "") : ", subtitles in the picture"
+            self.ev("AirPlay: the film goes to the TV" + how + lines)
             // Asked for every sound track, but this film (or an older server) gives one: it is not asked for again.
             var made = ask
             if ask.all && !s.contains("&num=") { made.all = false; self.tvOneSound = true }
@@ -278,7 +279,8 @@ final class Film: NSObject {
             if made.all, let a = self.player as? Apple { self.tvSound(a) }
             self.tell()
         }
-        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, ask.subs ? ask.shift : nil, [ask.h, ask.kbps, ask.top, srcW], ask.all, go)
+        let later: Int? = ask.subs || !ask.burn.isEmpty ? ask.shift : nil
+        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, later, [ask.h, ask.kbps, ask.top, srcW], ask.all, ask.burn, go)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { go(nil) }
     }
 
@@ -293,6 +295,12 @@ final class Film: NSObject {
     private func tvAsk(new: Bool = false) -> TvAsk {
         let on = tvSub.n > 0 && !tvBare && tvGood
         var a = TvAsk(url: curUrl, aid: wantAid)
+        // Drawn into the picture by the server: for the TV it is an ordinary film, so it goes there from the start.
+        if !tvBurn.isEmpty && !tvBare {
+            a.burn = tvBurn; a.shift = Int((tvSub.shift * 10).rounded())
+            if !pageAuto { a.h = asked.h; a.kbps = asked.kbps; a.top = asked.top }
+            return a
+        }
         if on { a.subs = true; a.of = tvSub.of; a.shift = Int((tvSub.shift * 10).rounded()) }
         else if !new && !tvBare { a.subs = tvMade.subs; a.of = tvMade.of; a.shift = tvMade.shift }
         // Every sound track in the list, so that the next change needs no new address: from the first change on (or when the address is
@@ -302,7 +310,11 @@ final class Film: NSObject {
         return a
     }
 
+    private var tvBurn = "" // the subtitle's name for the server, which draws it into the picture (server 0.0.95): every TV shows that
     private func setTvSub(_ a: [Any]) {
+        let name = a.count > 3 ? (a[3] as? String) ?? "" : ""
+        let fine = name.range(of: "^(emb|side)-[0-9]+$", options: .regularExpression) != nil ? name : ""
+        if fine != tvBurn { tvBurn = fine; if !fine.isEmpty { tvBare = false } } // (picked anew: it is tried again)
         let d = a.map { ($0 as? NSNumber)?.doubleValue ?? 0 }
         tvSub = d.count > 2 ? (max(0, Int(d[0])), max(0, Int(d[1])), max(-3600, min(3600, d[2]))) : (0, 0, 0)
     }
@@ -312,7 +324,7 @@ final class Film: NSObject {
     private func tvLines() {
         tvWork?.cancel(); tvWork = nil
         guard tv, let a = player as? Apple else { return }
-        a.lines(tvSub.n)
+        a.lines(tvBurn.isEmpty ? tvSub.n : 0)
         let ask = tvAsk()
         if ask == tvMade { return }
         var but = tvMade
@@ -326,7 +338,11 @@ final class Film: NSObject {
         }
         let w = DispatchWorkItem { [weak self] in if let s = self, s.tv { s.toTv() } }
         tvWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + (ask.subs && tvMade.subs && ask.shift != tvMade.shift ? 1.5 : 0.15), execute: w)
+        // (subtitles moved in time: several presses; switched off: perhaps only because another language is being picked)
+        let moved = ask.shift != tvMade.shift && ((ask.subs && tvMade.subs) || (!ask.burn.isEmpty && ask.burn == tvMade.burn))
+        let off = ask.burn.isEmpty && !tvMade.burn.isEmpty
+        let wait: Double = moved ? 1.5 : off ? 0.8 : 0.15
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: w)
     }
 
     /// The sound track the page asks for, in a list that has them all. It is not in it (an older server): an address with this one alone.
@@ -349,6 +365,7 @@ final class Film: NSObject {
         let was = tvGood
         if tvMade.all { tvOneSound = true }
         tvGood = false // the next try is made from scratch, with a player of its own
+        if !tvMade.burn.isEmpty && !was && !tvBare { ev("AirPlay: without subtitles now"); tvBare = true; opened = Date(); toTv(at: position(p)); return }
         if tvMade.subs && !tvBare { tvBare = true; opened = Date(); toTv(at: position(p)); return }
         if was { opened = Date(); toTv(at: position(p)); return }
         if !speaker && !tvPlain { tvPlain = true; opened = Date(); toTv(at: position(p)); return }
@@ -402,7 +419,7 @@ final class Film: NSObject {
     private func tvKind(_ u: URL) -> String {
         let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let kind = u.pathComponents.drop { $0 != "cast" }.dropFirst().first ?? "other"
-        let names: Set<String> = ["q", "only", "max", "a", "audio", "all", "num", "caps", "no", "subs"]
+        let names: Set<String> = ["q", "only", "max", "a", "audio", "all", "num", "caps", "no", "subs", "burn"]
         let parts: [String] = q.filter { names.contains($0.name) }.map { "\($0.name)=\($0.value ?? "")" }
         return "\(kind) \(parts.joined(separator: " ")) (phone showed \(srcW) wide)"
     }
