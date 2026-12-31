@@ -10,8 +10,8 @@ class H(http.server.BaseHTTPRequestHandler):
         while n>0:
             k=min(16000,n);n-=k
             with L:
-                t=max(time.time(),free[0])+k/r;free[0]=t
+                t=max(time.time()-.05,free[0])+k/r;free[0]=t
             d=t-time.time()
-            if d>0:time.sleep(d)
+            if d>.03:time.sleep(d-.01)
             s.wfile.write(b'x'*k)
 http.server.ThreadingHTTPServer(('127.0.0.1',8010),H).serve_forever()
