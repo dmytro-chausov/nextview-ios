@@ -89,10 +89,11 @@ enum Shims {
 
     /// The address of the film a TV can open without a login (AirPlay): the server signs one for the film, valid for 12 hours;
     /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second),
-    /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted.
+    /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted;
+    /// `so`: the subtitles come so many tenths of a second later (they are in the list: a TV shows only what is in the stream).
     static let signed = #"""
     try{
-      const u=new URL(url,location.href),q=u.searchParams;
+      const u=new URL(url,location.href),q=u.searchParams,subs='&subs=1&so='+so;
       if(u.host!==location.host)return /\.m3u8$/i.test(u.pathname)?u.href:'';
       let m=u.pathname.match(/^(.*\/apps\/nextview\/api)\/cast\/(\w+)\/([^\/]+)/),base,kind='',tok;
       if(m){base=m[1];kind=m[2];tok=m[3]}
@@ -107,7 +108,7 @@ enum Shims {
         tok=String((await r.json()).file||'').split('?')[0].split('/').pop();
       }
       if(!tok)return '';
-      if(kind==='abr')return u.href;
+      if(kind==='abr'){q.set('subs','1');q.set('so',so);return u.href}
       const to=location.origin+base+'/cast/';
       if(kind==='cut'){
         let a=q.get('a')||'0';
@@ -117,13 +118,27 @@ enum Shims {
           const l=t.split('\n').filter(function(x){return x.indexOf('#EXT-X-MEDIA:')===0&&x.indexOf('TYPE=AUDIO')>0})[aid-1]||'',n=l.match(/URI="[^"]*\/a(\d+)\/index/);
           if(n)a=String(+n[1]%500);
         }
-        const c=to+'cut/'+tok+'/master.m3u8?a='+a+(asIs?'':'&no=hevc')+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'');
+        const c=to+'cut/'+tok+'/master.m3u8?a='+a+(asIs?'':'&no=hevc')+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'')+subs;
         // (cut in HEVC only and the TV does not take it: the server converts the film itself)
         if(asIs||(await fetch(c,{credentials:'same-origin'})).ok)return c;
         aid=+a+1;q.delete('audio');q.delete('q');
       }
       const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
-      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9';
+      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs;
+    }catch(e){return ''}
+    """#
+
+    /// The film's poster as base64 (at most 2 MB), or an empty text. Only from the person's own server. Runs in the page.
+    static let poster = #"""
+    try{
+      const u=new URL(url,location.href);
+      if(u.host!==location.host)return '';
+      const r=await fetch(u.href,{credentials:'same-origin'});
+      if(!r.ok||!/^image\//.test(r.headers.get('content-type')||''))return '';
+      const b=new Uint8Array(await r.arrayBuffer());
+      if(b.length>2e6)return '';
+      let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));
+      return btoa(s);
     }catch(e){return ''}
     """#
 

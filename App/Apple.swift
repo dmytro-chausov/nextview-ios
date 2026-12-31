@@ -1,4 +1,5 @@
 import AVKit
+import MediaPlayer
 
 /// What Film needs of a player. Two of them: iOS' own one (Apple) for everything the server has prepared in pieces (smooth,
 /// cool, with the small window), mpv for the files iOS cannot read (MKV).
@@ -78,6 +79,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     private(set) var why = ""
     private var asked = false, restored = false     // the small window: opened by the page's button; brought back
     private(set) var byItself = false               // it was opened by iOS, because the app went out of sight
+    private var line = 0, lineNo = 0                // the subtitle a TV shows, by its place in the list (0 = none)
     private var shown = 0.0, countedAt = Date(), lost = 0, stalls = 0, logAt = Date.distantPast
 
     init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false) {
@@ -123,6 +125,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         }
         guard item.status == .readyToPlay, !placed else { return }
         placed = true
+        if av.allowsExternalPlayback { lines(line) }
         // A jump may have been asked for while it was opening.
         seek(target ?? start)
         if !paused { play() }
@@ -147,6 +150,44 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     func volume(_ v: Double) { av.volume = Float(max(0, min(100, v)) / 100) }
     func sound(_ aid: Int) {}      // (the list it was given holds one sound track)
     func subtitles(_ sid: Int) {}  // (the page draws them)
+    /// While the film is on a TV the player sounds nothing on the phone itself, so iOS is told plainly which player the buttons of
+    /// the locked screen and the Control Centre belong to. iOS follows the time and the pause of the player by itself then.
+    private var playing: MPNowPlayingSession?, carded = ""
+    func session(_ buttons: (MPRemoteCommandCenter) -> Void) {
+        guard playing == nil, !gone else { return }
+        let s = MPNowPlayingSession(players: [av])
+        buttons(s.remoteCommandCenter)
+        s.automaticallyPublishesNowPlayingInfo = true
+        s.becomeActiveIfPossible { _ in }
+        playing = s
+    }
+    /// The film's name and poster for that.
+    func card(_ title: String, _ art: MPMediaItemArtwork?) {
+        let key = title + (art == nil ? "" : "+")
+        if key == carded { return }
+        carded = key
+        var i: [String: Any] = [MPMediaItemPropertyTitle: title]
+        if let a = art { i[MPMediaItemPropertyArtwork] = a }
+        item.nowPlayingInfo = i
+    }
+
+    /// The subtitles a TV shows (AirPlay): they are in the list itself, their names begin with their place ("2. English").
+    func lines(_ n: Int) {
+        line = n; lineNo += 1
+        let no = lineNo
+        guard placed, !gone else { return }
+        item.asset.loadMediaSelectionGroup(for: .legible) { [weak self] g, _ in
+            DispatchQueue.main.async {
+                guard let s = self, let g = g, !s.gone, s.lineNo == no else { return }
+                let all = AVMediaSelectionGroup.mediaSelectionOptions(from: g.options, withoutMediaCharacteristics: [.containsOnlyForcedSubtitles])
+                let named = all.first { o in
+                    ([o.displayName] + AVMetadataItem.metadataItems(from: o.commonMetadata, filteredByIdentifier: .commonIdentifierTitle).compactMap { $0.stringValue })
+                        .contains { $0.hasPrefix("\(n). ") }
+                }
+                s.item.select(n > 0 ? named ?? (n <= all.count ? all[n - 1] : nil) : nil, in: g)
+            }
+        }
+    }
     func picture(_ on: Bool) { if on && !gone && view.film.player == nil { view.film.player = av } }
     /// The app goes out of sight: the sound goes on without a picture. (iOS stops a film whose picture still hangs on the
     /// screen's layer.) The small window, when it was opened with its button, stays.
@@ -177,6 +218,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         pip?.delegate = nil
         if windowOpen { pip?.stopPictureInPicture() }
         pip = nil
+        playing = nil
         av.pause()
         av.replaceCurrentItem(with: nil)
         view.film.player = nil

@@ -64,9 +64,14 @@ final class Film: NSObject {
     private var remoteSet = false
     // AirPlay to a TV: the film goes there by a signed address, in iOS' own player.
     private var fileId = 0, tvRoute = false, tvBad = false, tvPlain = false, tvNo = 0, tvAlone: Date?
+    private var tvSub = (n: 0, of: 0, shift: 0.0)     // the subtitle the page shows: its place in the list, how many, moved by seconds
+    private var tvMade = (of: 0, shift: 0.0), tvWork: DispatchWorkItem? // what the TV's address was made with
+    private var art: MPMediaItemArtwork?, artOf = ""
+    /// The film's poster, fetched by the page (it is signed in).
+    var poster: (String, @escaping (UIImage?) -> Void) -> Void = { _, done in done(nil) }
     private var tv = false // what plays now is the TV's own address
-    /// (address the page gave, the film's number, sound track, second, HEVC and HDR as they are?) -> an address a TV can open without a login, or nil.
-    var signed: (String, Int, Int, Double, Bool, @escaping (String?) -> Void) -> Void = { _, _, _, _, _, done in done(nil) }
+    /// (address the page gave, the film's number, sound track, second, HEVC and HDR as they are?, subtitles moved by tenths of a second) -> an address a TV can open without a login, or nil.
+    var signed: (String, Int, Int, Double, Bool, Int, @escaping (String?) -> Void) -> Void = { _, _, _, _, _, _, done in done(nil) }
     var authFailed = false
 
     override init() {
@@ -108,6 +113,8 @@ final class Film: NSObject {
         title = (o["title"] as? String) ?? title
         fileId = (o["fileId"] as? NSNumber)?.intValue ?? 0
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
+        setTvSub(o["tvsub"] as? [Any] ?? [])
+        setArt((o["art"] as? String) ?? "")
         asked = FilmSize(h: max(0, (o["vsize"] as? NSNumber)?.intValue ?? 0), kbps: max(0, (o["vkbps"] as? NSNumber)?.intValue ?? 0), top: max(0, (o["vmax"] as? NSNumber)?.intValue ?? 0))
         if url != curUrl { level = nil; steer = false }
         want = wish(url)
@@ -124,7 +131,7 @@ final class Film: NSObject {
         let here = abs(start - now) < 4
         if wantPlay == paused { wantPlay = !paused; toldAt = Date(); if paused { p.pause() } else { p.play() } }
         if tv && url == curUrl { cur = want } // (the TV picks the size itself)
-        if here && url == curUrl && want == cur { track(aid); if inFile(p.url) { p.subtitles(wantSid) }; tell(); return }
+        if here && url == curUrl && want == cur { track(aid); if inFile(p.url) { p.subtitles(wantSid) }; tvLines(); tell(); return }
         if here && canNext() { nextOpen(url, aid) } else { open(url, aid, here ? now : start, paused) }
         tell()
     }
@@ -221,14 +228,34 @@ final class Film: NSObject {
         guard tvRoute, !tvBad, let p = player, !curUrl.isEmpty else { return }
         tvNo += 1
         let no = tvNo, url = curUrl
-        let asIs = !tvPlain
-        signed(url, fileId, wantAid, position(p), asIs) { [weak self] s in
+        let asIs = !tvPlain, sub = tvSub
+        signed(url, fileId, wantAid, position(p), asIs, Int((sub.shift * 10).rounded())) { [weak self] s in
             guard let self = self, self.tvNo == no, self.tvRoute, self.curUrl == url, let p = self.player else { return }
             guard let s = s, let u = URL(string: s), u.host != nil else { self.tvBad = true; self.ev("AirPlay: no address for the TV"); return }
             self.ev("AirPlay: the film goes to the TV" + (asIs ? "" : ", made into H.264"))
+            self.tvMade = (sub.of, sub.shift)
             self.open(url, self.wantAid, self.position(p), !self.wantPlay, onTv: u)
+            self.tvLines()
+            (self.player as? Apple)?.session { self.remote($0) }
             self.tell()
         }
+    }
+
+    private func setTvSub(_ a: [Any]) {
+        let d = a.map { ($0 as? NSNumber)?.doubleValue ?? 0 }
+        tvSub = d.count > 2 ? (max(0, Int(d[0])), max(0, Int(d[1])), max(-3600, min(3600, d[2]))) : (0, 0, 0)
+    }
+
+    /// The TV shows the subtitle the page shows. Another one is switched on in the running film; when they were moved in time, or
+    /// one was added to the list, the TV needs a new address: a moment later, so that several presses are one.
+    private func tvLines() {
+        tvWork?.cancel(); tvWork = nil
+        guard tv, let a = player as? Apple else { return }
+        a.lines(tvSub.n)
+        if tvSub.n == 0 || (tvSub.of == tvMade.of && abs(tvSub.shift - tvMade.shift) < 0.05) { return }
+        let w = DispatchWorkItem { [weak self] in if let s = self, s.tv { s.toTv() } }
+        tvWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: w)
     }
 
     /// It does not work there: back to the usual way (the sound still goes where iOS sends it).
@@ -484,6 +511,7 @@ final class Film: NSObject {
             }
             return
         }
+        if name == "tvsub" { setTvSub(Array(c.dropFirst())); tvLines(); return }
         guard name == "set_property", c.count > 2, let prop = c[1] as? String else { return }
         let v = c[2]
         switch prop {
@@ -890,7 +918,11 @@ final class Film: NSObject {
     private func setupRemote() {
         if remoteSet { return }
         remoteSet = true
-        let c = MPRemoteCommandCenter.shared()
+        remote(MPRemoteCommandCenter.shared())
+    }
+
+    /// The buttons of the locked screen and the Control Centre.
+    private func remote(_ c: MPRemoteCommandCenter) {
         c.playCommand.addTarget { [weak self] _ in self?.setPause(false); self?.tell(); return .success }
         c.pauseCommand.addTarget { [weak self] _ in self?.setPause(true); self?.tell(); return .success }
         c.togglePlayPauseCommand.addTarget { [weak self] _ in
@@ -912,11 +944,25 @@ final class Film: NSObject {
         command(["seek", max(0, position(p) + d)])
     }
 
+    /// The poster for the AirPlay window, the locked screen and the Control Centre.
+    private func setArt(_ url: String) {
+        if url == artOf { return }
+        artOf = url; art = nil
+        if url.isEmpty { return }
+        poster(url) { [weak self] i in
+            guard let s = self, s.artOf == url else { return }
+            guard let i = i, i.size.width > 0, i.size.height > 0 else { s.artOf = ""; return }
+            s.art = MPMediaItemArtwork(boundsSize: i.size) { _ in i }
+        }
+    }
+
     private func updateNowPlaying(_ pos: Double, _ dur: Double) {
         var i: [String: Any] = [MPMediaItemPropertyTitle: title.isEmpty ? "NextView" : title,
                                 MPNowPlayingInfoPropertyElapsedPlaybackTime: pos,
                                 MPNowPlayingInfoPropertyPlaybackRate: wantPlay ? 1.0 : 0.0]
         if dur > 0 { i[MPMediaItemPropertyPlaybackDuration] = dur }
+        if let a = art { i[MPMediaItemPropertyArtwork] = a }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = i
+        if tv, let a = player as? Apple { a.card(title.isEmpty ? "NextView" : title, art) }
     }
 }
