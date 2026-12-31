@@ -1,5 +1,4 @@
 import AVKit
-import MediaPlayer
 
 /// What Film needs of a player. Two of them: iOS' own one (Apple) for everything the server has prepared in pieces (smooth,
 /// cool, with the small window), mpv for the files iOS cannot read (MKV).
@@ -82,12 +81,16 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     private var line = 0, lineNo = 0                // the subtitle a TV shows, by its place in the list (0 = none)
     private var shown = 0.0, countedAt = Date(), lost = 0, stalls = 0, logAt = Date.distantPast
 
-    init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false) {
+    init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false, keep: Kept? = nil) {
         self.url = url; self.view = view; self.paused = paused; self.speed = speed
-        item = AVPlayerItem(url: url)
+        // For a TV the server gets the page's own cookies along, all of them. With only a part (iOS keeps those that outlive the app)
+        // Nextcloud signs in anew by itself, and the page is thrown out of its session.
+        let jar = tv ? AuthProxy.shared.jar(for: url) : []
+        item = jar.isEmpty ? AVPlayerItem(url: url) : AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: jar]))
         item.preferredForwardBufferDuration = 120
         item.startsOnFirstEligibleVariant = true
-        av = AVPlayer(playerItem: item)
+        av = keep?.av ?? AVPlayer()
+        av.replaceCurrentItem(with: item)
         super.init()
         target = start
         // A TV fetches the film itself: only an address it can open without a login may go there, never the app's little server.
@@ -114,6 +117,21 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
             self?.finish(.error, (n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)?.localizedDescription ?? "stopped")
         })
         ends.append(c.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main) { [weak self] _ in self?.stalls += 1 })
+    }
+
+    /// A film on a TV gets another size or sound track: the player itself (and with it the connection to the TV) is handed on to the
+    /// next one, only what it plays is replaced.
+    struct Kept { let av: AVPlayer }
+    func hand() -> Kept? {
+        if gone || av.status == .failed { return nil }
+        gone = true
+        obs.forEach { $0.invalidate() }; obs = []
+        ends.forEach { NotificationCenter.default.removeObserver($0) }; ends = []
+        pip?.delegate = nil; pip = nil
+        av.pause()
+        view.film.player = nil
+        view.removeFromSuperview()
+        return Kept(av: av)
     }
 
     private func look(_ start: Double) {
@@ -150,27 +168,6 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     func volume(_ v: Double) { av.volume = Float(max(0, min(100, v)) / 100) }
     func sound(_ aid: Int) {}      // (the list it was given holds one sound track)
     func subtitles(_ sid: Int) {}  // (the page draws them)
-    /// While the film is on a TV the player sounds nothing on the phone itself, so iOS is told plainly which player the buttons of
-    /// the locked screen and the Control Centre belong to. iOS follows the time and the pause of the player by itself then.
-    private var playing: MPNowPlayingSession?, carded = ""
-    func session(_ buttons: (MPRemoteCommandCenter) -> Void) {
-        guard playing == nil, !gone else { return }
-        let s = MPNowPlayingSession(players: [av])
-        buttons(s.remoteCommandCenter)
-        s.automaticallyPublishesNowPlayingInfo = true
-        s.becomeActiveIfPossible { _ in }
-        playing = s
-    }
-    /// The film's name and poster for that.
-    func card(_ title: String, _ art: MPMediaItemArtwork?) {
-        let key = title + (art == nil ? "" : "+")
-        if key == carded { return }
-        carded = key
-        var i: [String: Any] = [MPMediaItemPropertyTitle: title]
-        if let a = art { i[MPMediaItemPropertyArtwork] = a }
-        item.nowPlayingInfo = i
-    }
-
     /// The subtitles a TV shows (AirPlay): they are in the list itself, their names begin with their place ("2. English").
     func lines(_ n: Int) {
         line = n; lineNo += 1
@@ -218,7 +215,6 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         pip?.delegate = nil
         if windowOpen { pip?.stopPictureInPicture() }
         pip = nil
-        playing = nil
         av.pause()
         av.replaceCurrentItem(with: nil)
         view.film.player = nil

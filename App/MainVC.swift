@@ -4,7 +4,9 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.6.1"
+let appVersion = "0.6.2"
+/// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
+private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -155,10 +157,11 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         dim.isHidden = true; glow.isHidden = true
 
         film.js = { [weak self] s in self?.js(s) }
-        film.signed = { [weak self] url, id, aid, at, asIs, so, done in
+        film.signed = { [weak self] url, id, aid, at, asIs, so, size, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
-            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so], in: nil, in: .page) { r in
-                if case .success(let v) = r, let a = v as? String, !a.isEmpty { done(a) } else { done(nil) }
+            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "tv": tvName], in: nil, in: .page) { r in
+                guard case .success(let v) = r, let a = v as? String, !a.isEmpty else { done(nil); return }
+                self?.takeCookies { _ in done(a) }
             }
         }
         film.poster = { [weak self] url, done in
@@ -383,6 +386,24 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     /// Where a remembered password belongs: this server's sign-in, or one room. Only https pages of our own server.
+    /// The page's cookies for the person's own server, as they are now, for the app's players.
+    private func takeCookies(_ then: @escaping (MainVC) -> Void) {
+        let hs = Set([hostOf(server), extraHost].filter { !$0.isEmpty })
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] all in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let mine = all.filter { c in
+                    let dom = (c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain).lowercased()
+                    return hs.contains { $0 == dom || $0.hasSuffix("." + dom) }
+                }
+                AuthProxy.shared.cookie = HTTPCookie.requestHeaderFields(with: mine)["Cookie"] ?? ""
+                AuthProxy.shared.cookies = mine
+                AuthProxy.shared.hosts = hs
+                then(self)
+            }
+        }
+    }
+
     private func credKey(_ url: String) -> String? {
         guard let u = URL(string: url), u.scheme?.lowercased() == "https", allowed(u), let h = u.host?.lowercased() else { return nil }
         let r = roomKey(url)
@@ -533,21 +554,11 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                 return
             }
             // The signed-in session of the page goes along (own server only), then the film starts.
-            let hs = Set([hostOf(server), extraHost].filter { !$0.isEmpty })
-            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] all in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    let mine = all.filter { c in
-                        let dom = (c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain).lowercased()
-                        return hs.contains { $0 == dom || $0.hasSuffix("." + dom) }
-                    }
-                    AuthProxy.shared.cookie = HTTPCookie.requestHeaderFields(with: mine)["Cookie"] ?? ""
-                    AuthProxy.shared.hosts = hs
-                    // Asked here and not at the start: the answer waits for the page's own process.
-                    if self.film.userAgent.isEmpty { self.film.userAgent = (self.web.value(forKey: "userAgent") as? String) ?? "" }
-                    AuthProxy.shared.userAgent = self.film.userAgent
-                    self.film.play(o)
-                }
+            takeCookies { me in
+                // Asked here and not at the start: the answer waits for the page's own process.
+                if me.film.userAgent.isEmpty { me.film.userAgent = (me.web.value(forKey: "userAgent") as? String) ?? "" }
+                AuthProxy.shared.userAgent = me.film.userAgent
+                me.film.play(o)
             }
         case "command":
             guard let s = arg as? String, let dta = s.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: dta) as? [Any] else { return }

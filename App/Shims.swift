@@ -90,10 +90,11 @@ enum Shims {
     /// The address of the film a TV can open without a login (AirPlay): the server signs one for the film, valid for 12 hours;
     /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second),
     /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted;
-    /// `so`: the subtitles come so many tenths of a second later (they are in the list: a TV shows only what is in the stream).
+    /// `so`: the subtitles come so many tenths of a second later, null = none (they are in the list: a TV shows only what is in the stream);
+    /// `size`: [height, kbit/s, the largest height on Auto], 0 = any; `tv`: a name for this TV, so that the server converts a film for it only once.
     static let signed = #"""
     try{
-      const u=new URL(url,location.href),q=u.searchParams,subs='&subs=1&so='+so;
+      const u=new URL(url,location.href),q=u.searchParams,subs=so===null?'':'&subs=1&so='+so;
       if(u.host!==location.host)return /\.m3u8$/i.test(u.pathname)?u.href:'';
       let m=u.pathname.match(/^(.*\/apps\/nextview\/api)\/cast\/(\w+)\/([^\/]+)/),base,kind='',tok;
       if(m){base=m[1];kind=m[2];tok=m[3]}
@@ -108,7 +109,8 @@ enum Shims {
         tok=String((await r.json()).file||'').split('?')[0].split('/').pop();
       }
       if(!tok)return '';
-      if(kind==='abr'){q.set('subs','1');q.set('so',so);return u.href}
+      const z=size[0],top=size[2];
+      if(kind==='abr'){if(z)q.set('max',z);if(so!==null){q.set('subs','1');q.set('so',so)}return u.href}
       const to=location.origin+base+'/cast/';
       if(kind==='cut'){
         let a=q.get('a')||'0';
@@ -118,13 +120,28 @@ enum Shims {
           const l=t.split('\n').filter(function(x){return x.indexOf('#EXT-X-MEDIA:')===0&&x.indexOf('TYPE=AUDIO')>0})[aid-1]||'',n=l.match(/URI="[^"]*\/a(\d+)\/index/);
           if(n)a=String(+n[1]%500);
         }
-        const c=to+'cut/'+tok+'/master.m3u8?a='+a+(asIs?'':'&no=hevc')+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'')+subs;
+        // The size picked on the page, by its place in the film's list; on Auto up to the largest one the page allows.
+        let only=q.get('only')||'',max=q.get('max')||'',less=false;
+        if(z||top){
+          const l=(await(await fetch(u.href,{credentials:'same-origin'})).text()).split('\n'),v=[];
+          l.forEach(function(x,i){if(x.indexOf('#EXT-X-STREAM-INF:')!==0)return;
+            const h=+(x.match(/RESOLUTION=\d+x(\d+)/)||[])[1]||0,k=(+(x.match(/AVERAGE-BANDWIDTH=(\d+)/)||x.match(/BANDWIDTH=(\d+)/)||[])[1]||0)/1000,d=(String(l[i+1]).match(/\/(v\d+)\/index/)||[])[1];
+            if(d)v.push({h:h,k:k,d:d})});
+          if(z&&v.length){
+            v.sort(function(x,y){return Math.abs(x.h-z)-Math.abs(y.h-z)||(size[1]?Math.abs(x.k-size[1])-Math.abs(y.k-size[1]):0)});
+            only=v[0].d;max='';less=v.some(function(x){return x.h>v[0].h});
+          }else if(top&&v.length){
+            const f=v.filter(function(x){return x.h<=top+8}).map(function(x){return +x.d.slice(1)});
+            if(f.length&&f.length<v.length)max=String(Math.max.apply(null,f));
+          }
+        }
+        const c=to+'cut/'+tok+'/master.m3u8?a='+a+(asIs?'':'&no=hevc')+(only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs;
         // (cut in HEVC only and the TV does not take it: the server converts the film itself)
         if(asIs||(await fetch(c,{credentials:'same-origin'})).ok)return c;
-        aid=+a+1;q.delete('audio');q.delete('q');
+        aid=+a+1;q.delete('audio');if(less)q.set('q','h'+only.slice(1));else q.delete('q');
       }
       const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
-      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs;
+      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
     }catch(e){return ''}
     """#
 

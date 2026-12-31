@@ -14,6 +14,9 @@ final class AuthProxy: NSObject {
     static let shared = AuthProxy()
 
     var cookie = ""                    // the Cookie header of the signed-in page
+    /// The same as cookies, for the player that gives a film to a TV.
+    var cookies: [HTTPCookie] = []
+    func jar(for u: URL) -> [HTTPCookie] { hosts.contains(u.host?.lowercased() ?? "") ? cookies : [] }
     var hosts = Set<String>()          // hosts that get the cookie (the person's own server)
     var userAgent = ""
     var onAuthFailed: (Int, String) -> Void = { _, _ in }
