@@ -118,7 +118,7 @@ enum Shims {
         }
         return to+'cut/'+tok+'/master.m3u8?a='+a+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'');
       }
-      const s=kind==='hls'||kind==='stream'?q.get('audio')||'0':String(Math.max(0,aid-1));
+      const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
       return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s);
     }catch(e){return ''}
     """#
