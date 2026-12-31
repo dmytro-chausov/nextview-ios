@@ -5,7 +5,8 @@ import Network
 /// the player asks here, this adds the Cookie of the signed-in page and fetches from the server. Playlists (.m3u8) are
 /// rewritten so that the pieces come through here too. Other hosts (a CDN, say) come through here too, without the cookie:
 /// iOS checks their certificates, mpv would not.
-/// The first answer 401/403 is passed on at once and reported (no endless retries against the server's protection).
+/// 401/403: once more with the page's cookies as they are now (Nextcloud changes them), then it is passed on and reported (no
+/// endless retries against the server's protection). 502/503/504: the piece is still being made, or the server starts anew: asked again.
 /// The size of the picture picked on the page: height and kbit/s (0 = the player chooses, not above `top`).
 /// `any`: every size up to that one stays in the list, iOS' own player changes between them by itself.
 struct FilmSize: Equatable { var h = 0, kbps = 0, top = 0, any = false }
@@ -18,7 +19,16 @@ final class AuthProxy: NSObject {
     var cookies: [HTTPCookie] = []
     var hosts = Set<String>()          // hosts that get the cookie (the person's own server)
     var userAgent = ""
-    var onAuthFailed: (Int, String) -> Void = { _, _ in }
+    /// (code, address, asked for by this player, the answer came from Nextcloud itself?)
+    var onAuthFailed: (Int, String, String, Bool) -> Void = { _, _, _, _ in }
+    /// Take the page's cookies anew, then go on.
+    var freshCookies: (@escaping () -> Void) -> Void = { $0() }
+    /// Does this address belong to that player?
+    func owned(_ wrapped: URL?, by o: String) -> Bool { wrapped.map { root($0) == o } ?? false }
+    fileprivate func ours(_ u: URL) -> Bool { q.sync { u.host.map { hosts.contains($0.lowercased()) } ?? false } }
+    fileprivate func cookieFor(_ u: URL) -> String? {
+        q.sync { u.host.map { hosts.contains($0.lowercased()) } == true && !cookie.isEmpty ? cookie : nil }
+    }
 
     private let q = DispatchQueue(label: "nv.proxy")
     private var listener: NWListener?
@@ -372,7 +382,7 @@ final class AuthProxy: NSObject {
         // Only on `net`:
         private var task: URLSessionDataTask?
         private var isList = false, body = Data(), type = "", status = 200, done = false
-        private var headSent = false, tries = 0, got = 0, skip = 0, askedAt = Date()
+        private var headSent = false, refused = 0, busy = 0, tries = 0, got = 0, skip = 0, askedAt = Date()
         // The player reads slower than the network brings: at most a few megabytes wait in memory, then the server waits.
         private let lock = NSLock()
         private var waiting = 0, held = false, answered = false
@@ -415,6 +425,7 @@ final class AuthProxy: NSObject {
             askedAt = Date(); body = Data(); skip = 0
             locked { answered = false; last = askedAt }
             var r = req
+            if refused > 0, let c = proxy.cookieFor(entry.url) { r.setValue(c, forHTTPHeaderField: "Cookie") }
             if got > 0 {
                 // "bytes=a-b" of the player, moved on by what it already has
                 let p = (range ?? "bytes=0-").replacingOccurrences(of: "bytes=", with: "").components(separatedBy: "-")
@@ -455,6 +466,22 @@ final class AuthProxy: NSObject {
             ask(after: askedAt)
         }
 
+        /// The same request again after a moment; the player only sees that it takes longer.
+        private func later(_ s: Double, _ why: String, fresh: Bool) {
+            proxy.repeated(why)
+            locked { wasHeld = true; answered = false; last = Date() }
+            askedAt = Date()
+            task = nil
+            net.asyncAfter(deadline: .now() + s) { [weak self] in
+                guard let self = self, !self.done else { return }
+                if !fresh { self.ask(after: nil); return }
+                self.proxy.freshCookies { [weak self] in
+                    guard let self = self else { return }
+                    self.net.async { if !self.done && self.task == nil { self.ask(after: nil) } }
+                }
+            }
+        }
+
         /// The server's first word. false = nothing more is wanted.
         func answer(_ t: URLSessionTask, _ response: URLResponse) -> Bool {
             guard !done, t === task, let h = response as? HTTPURLResponse else { return false }
@@ -466,7 +493,12 @@ final class AuthProxy: NSObject {
             }
             status = h.statusCode
             type = h.value(forHTTPHeaderField: "Content-Type") ?? ""
-            if status == 401 || status == 403 { proxy.onAuthFailed(status, entry.url.absoluteString) }
+            let mine = status >= 400 && proxy.ours(entry.url)
+            if mine && (status == 401 || status == 403) {
+                if refused < 1 { refused += 1; later(1, "refused with \(status)", fresh: true); return false }
+                proxy.onAuthFailed(status, entry.url.absoluteString, entry.owner, type.lowercased().contains("json"))
+            }
+            if mine && [502, 503, 504].contains(status) && busy < 8 { busy += 1; later(2, "server busy \(status)", fresh: false); return false }
             isList = type.lowercased().contains("mpegurl") || entry.url.path.lowercased().hasSuffix(".m3u8")
             if !isList {
                 var head = "HTTP/1.1 \(status) x\r\nConnection: close\r\n"

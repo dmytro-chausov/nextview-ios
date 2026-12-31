@@ -85,11 +85,16 @@ final class Film: NSObject {
 
     override init() {
         super.init()
-        AuthProxy.shared.onAuthFailed = { [weak self] code, u in
+        AuthProxy.shared.onAuthFailed = { [weak self] code, u, owner, own in
             DispatchQueue.main.async {
-                guard let self = self, self.player != nil, !self.authFailed else { return }
+                guard let self = self, let p = self.player else { return }
+                let what = "the server answered \(code) for \(URL(string: u)?.lastPathComponent ?? "")" + (own ? "" : " (not Nextcloud itself: something in front of it)")
+                // Only the film that is seen counts: a player that is just leaving, or the next size being brought in, does not end it.
+                if let n = self.next, AuthProxy.shared.owned(n.p.url, by: owner) { self.nextFailed(what); return }
+                guard AuthProxy.shared.owned(p.url, by: owner), !self.authFailed else { return }
                 self.authFailed = true
-                self.end(true, "the server answered \(code): no signed-in session for \(URL(string: u)?.lastPathComponent ?? "")")
+                if self.once(what) { return }
+                self.end(true, what)
             }
         }
         let c = NotificationCenter.default
@@ -216,6 +221,7 @@ final class Film: NSObject {
         player = p
         surface = v
         if !tv { (p as? Apple)?.front() }
+        if asleepAt != nil && !tv { (p as? Apple)?.dark(); (p as? Mpv)?.picture(false) } // out of sight: sound only, iOS lets nobody draw
         if u == nil { end(true, "bad address"); return }
         view.isHidden = false
         view.alpha = placed ? 1 : 0.01
@@ -878,7 +884,7 @@ final class Film: NSObject {
 
     /// A film that hangs for good (after a sleep of the app, a broken connection): it is opened anew at its place.
     private func rescue(_ p: Engine, _ stands: Double) -> Bool {
-        guard stands > (tv ? 25 : 6), next == nil, !windowOpen, UIApplication.shared.applicationState == .active else { return false }
+        guard stands > (tv ? 25 : 6), next == nil, !windowOpen, UIApplication.shared.applicationState == .active || asleepAt != nil else { return false }
         if stands < 22 && AuthProxy.shared.moving() { return false } // the connection is slow, but pieces are coming
         reopened = reopened.filter { Date().timeIntervalSince($0) < 120 }
         if reopened.count >= 4 { return false }
@@ -888,12 +894,34 @@ final class Film: NSObject {
         return true
     }
 
+    /// The connection failed, not the film: it is opened again in the same player (a few times in two minutes at most).
+    private func once(_ why: String) -> Bool {
+        guard let p = player, !tv, !windowOpen else { return false }
+        reopened = reopened.filter { Date().timeIntervalSince($0) < 120 }
+        if reopened.count >= 3 { return false }
+        reopened.append(Date())
+        ev(why + ", opened again")
+        open(curUrl, wantAid, position(p), !wantPlay)
+        tell()
+        return true
+    }
+
     // MARK: the app goes to sleep and comes back
+
+    /// While the app is out of sight iOS lets it go on only as long as something sounds. A film that is just loading, or waits for
+    /// the network, gets the time iOS grants for that (about half a minute).
+    private var grace = UIBackgroundTaskIdentifier.invalid
+    private func graceEnd() {
+        if grace == .invalid { return }
+        UIApplication.shared.endBackgroundTask(grace)
+        grace = .invalid
+    }
 
     @objc private func asleep() {
         leftAt = Date()
         guard let p = player else { return }
         asleepAt = Date(); tickedAt = Date(); slept = false
+        if wantPlay && grace == .invalid { grace = UIApplication.shared.beginBackgroundTask { [weak self] in self?.graceEnd() } }
         nextDrop()
         leave()
         p.hide() // the sound goes on (mpv: iOS lets nobody draw now)
@@ -903,6 +931,7 @@ final class Film: NSObject {
     /// Back: when the app slept meanwhile, its connections are dead and the film is opened anew; else only the picture returns.
     @objc private func awake() {
         // No film was on: iOS may have taken the little server's socket away meanwhile, the next film gets a new one.
+        graceEnd()
         if player == nil, let l = leftAt, Date().timeIntervalSince(l) > 3 { AuthProxy.shared.restart(); AuthProxy.shared.forgetSpeed() }
         leftAt = nil
         guard let t = asleepAt else { return }
@@ -985,6 +1014,7 @@ final class Film: NSObject {
                 AuthProxy.shared.restart()
                 open(curUrl, wantAid, pos, !wantPlay)
                 tell(); return
+            } else if asleepAt != nil { // out of sight there is no picture to wait for
             } else if Date().timeIntervalSince(opened) > 9 && lighter(p) { tell(); return
             } else if Date().timeIntervalSince(opened) > (AuthProxy.shared.moving() ? 60 : noPictureAt) {
                 if tv { tvFailed("no picture in time"); return }

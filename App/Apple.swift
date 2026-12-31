@@ -236,6 +236,8 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
             }
         }
     }
+    /// Opened while the app is out of sight: without a picture from the start.
+    func dark() { if !external { view.film.player = nil } }
     func picture(_ on: Bool) { if on && !gone && view.film.player == nil { view.film.player = av } }
     /// The app goes out of sight: the sound goes on without a picture. (iOS stops a film whose picture still hangs on the
     /// screen's layer.) The small window, when it was opened with its button, stays.

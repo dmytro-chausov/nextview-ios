@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.6.9"
+let appVersion = "0.6.10"
 /// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
 private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
@@ -157,6 +157,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         dim.isHidden = true; glow.isHidden = true
 
         film.js = { [weak self] s in self?.js(s) }
+        AuthProxy.shared.freshCookies = { [weak self] go in
+            DispatchQueue.main.async { if let s = self { s.takeCookies { _ in go() } } else { go() } }
+        }
         film.signed = { [weak self] url, id, aid, at, asIs, so, size, all, burn, stage, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
             w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "all": all, "burn": burn, "stage": stage, "tv": tvName], in: nil, in: .page) { r in
