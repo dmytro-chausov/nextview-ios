@@ -204,7 +204,7 @@ final class Film: NSObject {
         // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
         // On Auto the first size is the one the connection carried a moment ago.
         aheads = []; outside = 0
-        if tv || native(url) { Sound.film() }
+        if (tv && keep == nil) || (!tv && native(url)) { Sound.film() } // (the sound of a film that stays on the TV is not touched: that can break the connection)
         let budget = auto && level == nil ? Int((AuthProxy.shared.speed() ?? 0) / 1.4) : 0
         changedAt = Date()
         let u = onTv ?? address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0, sounds: native(url), budget: budget) }
@@ -234,8 +234,19 @@ final class Film: NSObject {
         }
     }
 
+    private var routeGone: Date? // the connection to the TV broke off a moment ago
     @objc private func routeLook() {
         let on = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } && !UIScreen.main.isCaptured
+        // It often comes back by itself within a moment: the film is not taken off the TV for that.
+        if !on && tvRoute && tv, player != nil {
+            if routeGone == nil { routeGone = Date(); ev("AirPlay: the connection is gone") }
+            if Date().timeIntervalSince(routeGone!) < 4 { perform(#selector(routeLook), with: nil, afterDelay: 1); return }
+        } else if on && tvRoute, let t = routeGone {
+            routeGone = nil
+            ev(String(format: "AirPlay: the connection is back after %.0f s", Date().timeIntervalSince(t)))
+            if tv && wantPlay { toldAt = Date(); player?.play() }
+        }
+        routeGone = nil
         if on == tvRoute { return }
         if !on || player == nil { tvSay(on ? "AirPlay is on, no film" : "AirPlay is off, the sound goes to: " + AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ", ")) }
         tvRoute = on; tvBad = false; tvPlain = false; tvBare = false; tvGood = false; tvGoodAt = nil
@@ -244,7 +255,7 @@ final class Film: NSObject {
             return
         }
         ev(on ? "AirPlay is on" : "AirPlay is off")
-        if on { toTv() } else if tv { open(curUrl, wantAid, position(p), !wantPlay); tell() }
+        if on { toTv() } else if tv { open(curUrl, wantAid, position(p), !wantPlay || ((p as? Apple)?.stoppedOutside ?? false)); tell() }
     }
 
     /// The TV gets only the sound of what the app draws, and it cannot open the page's addresses: the film is opened anew
@@ -917,7 +928,7 @@ final class Film: NSObject {
         }
         if tv, let a = p as? Apple { tvWatch(a); if !tvLook(a) { return } }
         if let a = p as? Apple { // paused or started without the page: the small window's own button, headphones pulled out
-            if Date().timeIntervalSince(toldAt) > 1 && !interrupted && (a.stoppedOutside || a.startedOutside) { outside += 1 } else { outside = 0 }
+            if Date().timeIntervalSince(toldAt) > 1 && !interrupted && routeGone == nil && (a.stoppedOutside || a.startedOutside) { outside += 1 } else { outside = 0 }
             if outside >= 3 { outside = 0; setPause(a.stoppedOutside) }
         }
         seeking = p.moving

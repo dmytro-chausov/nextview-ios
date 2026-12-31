@@ -127,7 +127,7 @@ enum Shims {
           if(n)a=String(+n[1]%500);
         }
         // The size picked on the page, by its place in the film's list; on Auto up to the largest one the page allows.
-        let only=q.get('only')||'',max=q.get('max')||'',less=false,none=!!burn;
+        let only=q.get('only')||'',max=q.get('max')||'',less=false,less2=false,none=!!burn;
         {
           const l=(await(await fetch(u.href,{credentials:'same-origin'})).text()).split('\n'),v=[];
           l.forEach(function(x,i){if(x.indexOf('#EXT-X-STREAM-INF:')!==0)return;
@@ -145,8 +145,10 @@ enum Shims {
           if(only?+only.slice(1)>1440:n.some(function(x){return x>1440&&(!max||x<=+max||!ok.some(function(y){return y<=+max}))})){
             max='';if(ok.length)only='v'+Math.max.apply(null,ok);else none=true;
           }
+          // The smaller sizes stay in the list below the wanted one: a TV whose line gets slow goes on in a smaller one instead of standing.
+          less2=!!only&&+only.slice(1)>=720&&n.some(function(x){return x<+only.slice(1)});
         }
-        const c=to+'cut/'+tok+'/master.m3u8?a='+(each?opened:a)+(each?'&all=1&num='+aid:'')+(asIs?'':'&no=hevc')+(only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs+(at>1?'&from='+at.toFixed(2):'');
+        const c=to+'cut/'+tok+'/master.m3u8?a='+(each?opened:a)+(each?'&all=1&num='+aid:'')+(asIs?'':'&no=hevc')+(less2?'&max='+only.slice(1):only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs+(at>1?'&from='+at.toFixed(2):'');
         // (cut in HEVC only and the TV does not take it: the server converts the film itself)
         if(!none&&(asIs||(await fetch(c,{credentials:'same-origin'})).ok))return c;
         aid=+a+1;q.delete('audio');if(burn)only?q.set('q','h'+only.slice(1)):q.delete('q');else if(less)q.set('q','h'+only.slice(1));else q.delete('q');
