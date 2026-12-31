@@ -9,5 +9,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           (cd lab && python3 -m http.server 8009 --bind 127.0.0.1 >/dev/null 2>&1 &)
-          swiftc lab/start.swift -o st
+          swiftc lab/stage.swift -o st
           perl -e 'alarm 100; exec @ARGV' ./st
