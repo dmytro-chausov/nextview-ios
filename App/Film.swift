@@ -112,6 +112,7 @@ final class Film: NSObject {
     // MARK: play
 
     func play(_ o: [String: Any]) {
+        offWork?.cancel(); offWork = nil
         let url = (o["url"] as? String) ?? ""
         let start = max(0, (o["start"] as? NSNumber)?.doubleValue ?? 0)
         let paused = (o["paused"] as? Bool) ?? false
@@ -189,7 +190,7 @@ final class Film: NSObject {
         if keep == nil { tvKeep?.av.replaceCurrentItem(with: nil) }
         tvKeep = nil
         clear()
-        tv = onTv != nil; tvAlone = nil; tvGoodAt = nil; tvNo += 1
+        tv = onTv != nil; if tv { wasTv = true }; tvAlone = nil; tvGoodAt = nil; tvNo += 1
         curUrl = url
         cur = want
         wantAid = aid; seen = false; seeking = false
@@ -948,12 +949,28 @@ final class Film: NSObject {
         let dur = p.duration
         let id = playId
         drop()
+        if !failed { tvLeave(after: 25) } // (the next episode may follow)
         let extra = failed ? ",failed:true,reason:\"\(reason)\"" : ""
         js("window.__nvDone&&window.__nvDone(\(id),{position:\(pos),duration:\(dur)\(extra)})")
     }
 
     /// The page ends the film itself, so it is not told.
-    func stop() { drop() }
+    func stop() { drop(); tvLeave(after: 5) }
+
+    private var offWork: DispatchWorkItem?, wasTv = false
+    /// The film was closed and none follows: the phone lets go of the TV. iOS has no sure way for that (Apple: only the person can,
+    /// in the Control Centre), this is a try. Not in a talk: that has its own sound.
+    private func tvLeave(after: Double) {
+        offWork?.cancel(); offWork = nil
+        if !wasTv || !tvRoute { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let s = self, s.player == nil, s.tvRoute else { return }
+            s.offWork = nil; s.wasTv = false
+            Sound.letGo { [weak self] in self?.player == nil }
+        }
+        offWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: w)
+    }
 
     func drop() {
         clear()

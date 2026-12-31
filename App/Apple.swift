@@ -231,6 +231,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         pip = nil
         av.pause()
         av.replaceCurrentItem(with: nil)
+        av.allowsExternalPlayback = false // (the TV is let go)
         view.film.player = nil
         view.removeFromSuperview()
     }

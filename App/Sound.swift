@@ -93,6 +93,27 @@ enum Sound {
         try? s.setActive(true)
     }
 
+    /// AirPlay is left: a session that may record and does not allow AirPlay takes the sound back to the phone, then it is given up.
+    /// Only where the microphone was allowed before: nobody shall be asked for it because of this. `free`: still no film?
+    static func letGo(_ free: @escaping () -> Bool) {
+        let st = state()
+        if st.voice || st.mic || st.hold { return }
+        let s = AVAudioSession.sharedInstance()
+        let mic = s.recordPermission == .granted
+        if mic {
+            try? s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            try? s.setActive(true)
+            try? s.overrideOutputAudioPort(.speaker)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (mic ? 0.8 : 0)) {
+            let now = state()
+            if now.voice || now.mic { return }
+            if free() { try? s.setActive(false, options: .notifyOthersOnDeactivation) }
+            try? s.setCategory(.playback, mode: .moviePlayback, policy: .default, options: [])
+            if !free() { try? s.setActive(true) }
+        }
+    }
+
     /// The page: a talk with others is open / the microphone is on. nil = as it was.
     static func room(voice v: Bool? = nil, mic m: Bool? = nil) {
         lock.lock()
