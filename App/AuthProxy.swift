@@ -37,7 +37,7 @@ final class AuthProxy: NSObject {
     private var map: [String: Entry] = [:]
     private var ladders: [String: Ladder] = [:]
     private let meter = NSLock()
-    private var speeds: [(at: Date, kbps: Double)] = []
+    private var meterOf = Meter()
     private var counter = 0
 
     struct Level: Equatable { let h: Int, kbps: Int }
@@ -165,18 +165,17 @@ final class AuthProxy: NSObject {
 
     /// Speed of the connection, kbit/s, from the last pieces; one that is taking long counts at once. nil = nothing measured.
     func speed() -> Double? {
-        let slow = q.sync { jobs.values.compactMap { $0.entry.until > 0 ? $0.running() : nil }.min() }
+        let slow = q.sync { jobs.values.compactMap { $0.running() }.min() }
         meter.lock(); defer { meter.unlock() }
-        let l = speeds.filter { Date().timeIntervalSince($0.at) < 90 }.suffix(5).map { $0.kbps }.sorted()
-        if l.isEmpty { return slow }
-        return min(l[(l.count - 1) / 2], slow ?? .infinity)
+        guard let k = meterOf.kbps(at: ProcessInfo.processInfo.systemUptime) else { return slow }
+        return min(k, slow ?? .infinity)
     }
 
-    fileprivate func measured(_ kbps: Double) {
-        meter.lock(); speeds.append((Date(), kbps)); if speeds.count > 12 { speeds.removeFirst() }; meter.unlock()
+    fileprivate func came(_ n: Int, goes: Bool) {
+        meter.lock(); meterOf.came(n, goes: goes, at: ProcessInfo.processInfo.systemUptime); meter.unlock()
     }
 
-    func forgetSpeed() { meter.lock(); speeds.removeAll(); meter.unlock() }
+    func forgetSpeed() { meter.lock(); meterOf.clear(); meter.unlock() }
 
     /// After a longer sleep of the app iOS may have taken the socket away without a word: a new one for the next film.
     func restart() { listener?.cancel(); listener = nil; port = 0 }
@@ -397,11 +396,13 @@ final class AuthProxy: NSObject {
 
         /// Bytes came within the last seconds (or it was asked for just now).
         func fresh() -> Bool { locked { Date().timeIntervalSince(last) < 4 } }
-        /// kbit/s of a piece that is taking long already.
+        /// kbit/s of a piece that is stuck: nothing has come for a while. (No first word yet: only where the piece lies ready; a size
+        /// the server makes while the film plays may take its time, that says nothing about the line.)
         func running() -> Double? {
             locked {
-                let t = Date().timeIntervalSince(asked)
-                return t > 3 && !wasHeld ? Double(bytes) * 8 / 1000 / t : nil
+                if wasHeld { return nil }
+                guard let f = first else { return entry.until > 0 && Date().timeIntervalSince(asked) > 3 && !entry.url.path.contains("/hls/") ? 0 : nil }
+                return Date().timeIntervalSince(last) > 2 ? Double(bytes) * 8 / 1000 / Date().timeIntervalSince(f) : nil
             }
         }
         /// Seconds without the first word of the server.
@@ -520,6 +521,8 @@ final class AuthProxy: NSObject {
             if skip > 0 { let k = min(skip, data.count); skip -= k; data = Data(data.dropFirst(k)) }
             let n = data.count
             got += n
+            let (free, goes) = locked { (!wasHeld, first != nil) }
+            if free && n > 0 { proxy.came(n, goes: goes) }
             let stop: Bool = locked {
                 last = Date(); waiting += n; bytes += n
                 if first == nil { first = last }
@@ -554,11 +557,6 @@ final class AuthProxy: NSObject {
                 }
                 if !headSent { conn.send(content: Data("HTTP/1.1 504 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in }) }
                 end(); return
-            }
-            if entry.until > 0 && (status == 200 || status == 206) {
-                let (n, f, h) = locked { (bytes, first, wasHeld) }
-                // From the first byte on; half of the wait for it belongs to the way there.
-                if let f = f, n > 100_000, !h { proxy.measured(Double(n) * 8 / 1000 / max(0.1, Date().timeIntervalSince(f) + min(0.3, f.timeIntervalSince(asked) / 2))) }
             }
             if isList {
                 let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: entry.url, size: entry.size, aid: entry.aid, sounds: entry.sounds, root: entry.root, budget: entry.budget, owner: entry.owner) : body
