@@ -140,6 +140,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         guard item.status == .readyToPlay, !placed else { return }
         placed = true
         if av.allowsExternalPlayback && line > 0 { lines(line) }
+        if let l = soundLater { soundLater = nil; sound(l.0, l.1) }
         // A jump may have been asked for while it was opening.
         seek(target ?? start)
         if !paused { play() }
@@ -162,7 +163,27 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     func rate(_ r: Double) { speed = r; av.defaultRate = Float(r); if placed && !paused { av.rate = Float(r) } }
     func mute(_ on: Bool) { av.isMuted = on }
     func volume(_ v: Double) { av.volume = Float(max(0, min(100, v)) / 100) }
-    func sound(_ aid: Int) {}      // (the list it was given holds one sound track)
+    func sound(_ aid: Int) { sound(aid) { _ in } }
+    private var soundNo = 0, soundLater: (Int, (Bool) -> Void)?
+    /// Another sound track of the running film, when the list has it (AuthProxy.allSounds: the names begin with their place). `done`: did it?
+    func sound(_ aid: Int, _ done: @escaping (Bool) -> Void) {
+        soundNo += 1
+        let no = soundNo
+        if gone || over != nil { done(false); return }
+        if !placed { soundLater = (aid, done); return }
+        item.asset.loadMediaSelectionGroup(for: .audible) { [weak self] g, _ in
+            DispatchQueue.main.async {
+                guard let s = self, !s.gone, s.soundNo == no else { return }
+                guard let g = g, g.options.count > 1, let o = g.options.first(where: { Apple.name($0, begins: "\(aid). ") }) else { done(false); return }
+                if s.item.currentMediaSelection.selectedMediaOption(in: g) != o { s.item.select(o, in: g) }
+                done(true)
+            }
+        }
+    }
+    private static func name(_ o: AVMediaSelectionOption, begins: String) -> Bool {
+        ([o.displayName] + AVMetadataItem.metadataItems(from: o.commonMetadata, filteredByIdentifier: .commonIdentifierTitle).compactMap { $0.stringValue })
+            .contains { $0.hasPrefix(begins) }
+    }
     func subtitles(_ sid: Int) {}  // (the page draws them)
     /// The subtitles a TV shows (AirPlay): they are in the list itself, their names begin with their place ("2. English").
     func lines(_ n: Int) {
@@ -173,10 +194,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
             DispatchQueue.main.async {
                 guard let s = self, let g = g, !s.gone, s.lineNo == no else { return }
                 let all = AVMediaSelectionGroup.mediaSelectionOptions(from: g.options, withoutMediaCharacteristics: [.containsOnlyForcedSubtitles])
-                let named = all.first { o in
-                    ([o.displayName] + AVMetadataItem.metadataItems(from: o.commonMetadata, filteredByIdentifier: .commonIdentifierTitle).compactMap { $0.stringValue })
-                        .contains { $0.hasPrefix("\(n). ") }
-                }
+                let named = all.first { Apple.name($0, begins: "\(n). ") }
                 s.item.select(n > 0 ? named ?? (n <= all.count ? all[n - 1] : nil) : nil, in: g)
             }
         }

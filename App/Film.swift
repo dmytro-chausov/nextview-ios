@@ -64,10 +64,11 @@ final class Film: NSObject {
     private var remoteSet = false
     // AirPlay to a TV: the film goes there by a signed address, in iOS' own player.
     private var fileId = 0, tvRoute = false, tvBad = false, tvPlain = false, tvBare = false, tvNo = 0, tvAlone: Date?
+    private var tvOneSound = false // this film's list for a TV holds one sound track only
     /// The TV has shown the film since AirPlay came on: only then is anything more tried there than the plainest way.
     private var tvGood = false, tvGoodAt: Date?
     private var tvSub = (n: 0, of: 0, shift: 0.0)     // the subtitle the page shows: its place in the list, how many, moved by seconds
-    private struct TvAsk: Equatable { var url = "", aid = 0, h = 0, kbps = 0, top = 0, subs = false, of = 0, shift = 0 }
+    private struct TvAsk: Equatable { var url = "", aid = 0, h = 0, kbps = 0, top = 0, subs = false, of = 0, shift = 0, all = false }
     private var tvMade = TvAsk(), tvWork: DispatchWorkItem? // what the TV's address was made with; a change on its way
     private var tvAt = 0.0
     private var tvKeep: Apple.Kept?                         // the player that is connected to the TV, between two streams
@@ -75,8 +76,8 @@ final class Film: NSObject {
     /// The film's poster, fetched by the page (it is signed in).
     var poster: (String, @escaping (UIImage?) -> Void) -> Void = { _, done in done(nil) }
     private var tv = false // what plays now is the TV's own address
-    /// (address the page gave, the film's number, sound track, second, HEVC and HDR as they are?, subtitles in it, moved by tenths of a second (nil = none), size: height, kbit/s, the largest height on Auto) -> an address a TV can open without a login, or nil.
-    var signed: (String, Int, Int, Double, Bool, Int?, [Int], @escaping (String?) -> Void) -> Void = { _, _, _, _, _, _, _, done in done(nil) }
+    /// (address the page gave, the film's number, sound track, second, HEVC and HDR as they are?, subtitles in it, moved by tenths of a second (nil = none), size: height, kbit/s, the largest height on Auto; every sound track in it?) -> an address a TV can open without a login, or nil.
+    var signed: (String, Int, Int, Double, Bool, Int?, [Int], Bool, @escaping (String?) -> Void) -> Void = { _, _, _, _, _, _, _, _, done in done(nil) }
     var authFailed = false
 
     override init() {
@@ -117,7 +118,7 @@ final class Film: NSObject {
         playId = (o["id"] as? NSNumber)?.intValue ?? 0
         title = (o["title"] as? String) ?? title
         let film = (o["fileId"] as? NSNumber)?.intValue ?? 0
-        if film != fileId { tvBad = false; tvPlain = false; tvBare = false } // (what a TV refused was the film before)
+        if film != fileId { tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk() } // (what a TV refused was the film before)
         fileId = film
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         setTvSub(o["tvsub"] as? [Any] ?? [])
@@ -195,7 +196,7 @@ final class Film: NSObject {
         note = "opening"; facts = ""
         opened = Date()
         MpvLog.shared.clear()
-        noPictureAt = tv && tvMade.subs ? 20 : tv || url.contains("/hls/") ? 45 : 20
+        noPictureAt = tv && (tvMade.subs || tvMade.all) ? 20 : tv || url.contains("/hls/") ? 45 : 20
         authFailed = false
         if view.frame.width < 2 { view.frame = hostBounds() }
         // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
@@ -204,7 +205,7 @@ final class Film: NSObject {
         if tv || native(url) { Sound.film() }
         let budget = auto && level == nil ? Int((AuthProxy.shared.speed() ?? 0) / 1.4) : 0
         changedAt = Date()
-        let u = onTv ?? address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0, budget: budget) }
+        let u = onTv ?? address(url).map { AuthProxy.shared.wrap($0, size: want, aid: isList(url) ? aid : 0, sounds: native(url), budget: budget) }
         let (p, v) = make(u ?? URL(string: "about:blank")!, url, start: start, aid: isList(url) ? 0 : aid, waiting: paused, silent: muted, tv: tv, keep: keep)
         view.addSubview(v)
         player = p
@@ -262,12 +263,16 @@ final class Film: NSObject {
                 return
             }
             self.ev("AirPlay: the film goes to the TV" + (asIs ? "" : ", made into H.264") + (ask.subs ? ", with subtitles" : ""))
-            self.tvMade = ask
+            // Asked for every sound track, but this film (or an older server) gives one: it is not asked for again.
+            var made = ask
+            if ask.all && !s.contains("&num=") { made.all = false; self.tvOneSound = true }
+            self.tvMade = made
             self.open(url, self.wantAid, at, !self.wantPlay, onTv: u)
             self.tvLines()
+            if made.all, let a = self.player as? Apple { self.tvSound(a) }
             self.tell()
         }
-        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, ask.subs ? ask.shift : nil, [ask.h, ask.kbps, ask.top], go)
+        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, ask.subs ? ask.shift : nil, [ask.h, ask.kbps, ask.top], ask.all, go)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { go(nil) }
     }
 
@@ -284,6 +289,9 @@ final class Film: NSObject {
         var a = TvAsk(url: curUrl, aid: wantAid)
         if on { a.subs = true; a.of = tvSub.of; a.shift = Int((tvSub.shift * 10).rounded()) }
         else if !new && !tvBare { a.subs = tvMade.subs; a.of = tvMade.of; a.shift = tvMade.shift }
+        // Every sound track in the list, so that the next change needs no new address: from the first change on (or when the address is
+        // a new one anyway). The film begins with one: that every TV takes.
+        a.all = tvGood && !tvBare && !tvOneSound && (tvMade.all || a.subs || (tvMade.aid > 0 && wantAid != tvMade.aid))
         if !pageAuto { a.h = asked.h; a.kbps = asked.kbps; a.top = asked.top }
         return a
     }
@@ -301,9 +309,29 @@ final class Film: NSObject {
         a.lines(tvSub.n)
         let ask = tvAsk()
         if ask == tvMade { return }
+        var but = tvMade
+        but.aid = ask.aid
+        if tvMade.all && ask == but {
+            // Only the sound is another one, and the list has it.
+            tvMade = but
+            ev("AirPlay: sound \(ask.aid)")
+            tvSound(a)
+            return
+        }
         let w = DispatchWorkItem { [weak self] in if let s = self, s.tv { s.toTv() } }
         tvWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + (ask.subs && tvMade.subs && ask.shift != tvMade.shift ? 1.5 : 0.15), execute: w)
+    }
+
+    /// The sound track the page asks for, in a list that has them all. It is not in it (an older server): an address with this one alone.
+    private func tvSound(_ a: Apple) {
+        let aid = wantAid
+        a.sound(aid) { [weak self] ok in
+            guard let s = self, s.player === a, s.tv, s.wantAid == aid, !ok else { return }
+            s.ev("AirPlay: the list has one sound track")
+            s.tvOneSound = true; s.tvMade.all = false
+            s.toTv()
+        }
     }
 
     /// It does not work there: back to the usual way (the sound still goes where iOS sends it).
@@ -313,6 +341,7 @@ final class Film: NSObject {
         guard let p = player else { return }
         ev("AirPlay: " + why)
         let was = tvGood
+        if tvMade.all { tvOneSound = true }
         tvGood = false // the next try is made from scratch, with a player of its own
         if tvMade.subs && !tvBare { tvBare = true; opened = Date(); toTv(at: position(p)); return }
         if was { opened = Date(); toTv(at: position(p)); return }
@@ -368,7 +397,7 @@ final class Film: NSObject {
 
     private func nextStart(_ a: URL, _ url: String, _ aid: Int, _ target: Double, _ lead: Double, misses: Int) {
         // It loads, makes the picture of exactly that second and waits there without a sound.
-        let (q, v) = make(AuthProxy.shared.wrap(a, size: want, aid: isList(url) ? aid : 0), url, start: target, aid: isList(url) ? 0 : aid, waiting: true, silent: true)
+        let (q, v) = make(AuthProxy.shared.wrap(a, size: want, aid: isList(url) ? aid : 0, sounds: native(url)), url, start: target, aid: isList(url) ? 0 : aid, waiting: true, silent: true)
         view.insertSubview(v, at: 0) // under the picture that is shown
         let n = Next(p: q, surface: v, url: url, aid: aid, size: want, target: target, lead: lead)
         n.misses = misses
@@ -515,16 +544,30 @@ final class Film: NSObject {
     private func track(_ aid: Int) {
         guard let p = player, aid > 0 else { return }
         if tv { wantAid = aid; tvLines(); return }
-        if isList(curUrl) { // the list the player has holds one sound track only
-            if aid == wantAid { return }
-            ev("page: sound \(aid)")
+        if aid == wantAid { return }
+        ev("page: sound \(aid)")
+        // The sound changes in the running player. Only a list that has one sound track is opened anew, beside the film.
+        if let a = p as? Apple {
+            let from = wantAid
+            wantAid = aid
+            let size = next != nil // a new size was on its way with the old sound
+            nextDrop()
+            a.sound(aid) { [weak self] ok in
+                guard let s = self, s.player === a, s.wantAid == aid else { return }
+                if ok { s.ev("sound \(aid), was \(from)"); if size { s.resize() }; return }
+                if s.canNext() { s.nextOpen(s.curUrl, aid) } else { s.open(s.curUrl, aid, s.position(a), !s.wantPlay) }
+            }
+            return
+        }
+        if isList(curUrl) { // (mpv: its list holds one sound track)
             if canNext() { nextOpen(curUrl, aid) } else { open(curUrl, aid, position(p), !wantPlay) }
             return
         }
-        if aid == wantAid { return }
-        if canNext() { nextOpen(curUrl, aid); return }
+        let size = next != nil
+        nextDrop()
         wantAid = aid
         p.sound(aid)
+        if size { resize() }
     }
 
     private func setPause(_ pause: Bool) {

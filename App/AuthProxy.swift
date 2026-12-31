@@ -23,7 +23,7 @@ final class AuthProxy: NSObject {
     private let q = DispatchQueue(label: "nv.proxy")
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
-    fileprivate struct Entry { let url: URL, size: FilmSize?, aid: Int, root: String, budget: Int, until: Double, owner: String }
+    fileprivate struct Entry { let url: URL, size: FilmSize?, aid: Int, sounds: Bool, root: String, budget: Int, until: Double, owner: String }
     private var map: [String: Entry] = [:]
     private var ladders: [String: Ladder] = [:]
     private let meter = NSLock()
@@ -131,13 +131,13 @@ final class AuthProxy: NSObject {
 
     /// The address the player should use for `url` (the url itself when the proxy is not running).
     /// `aid`: which sound track of a list with several (1 = the first, 0 = as it is); `root`: the film's list this one belongs to.
-    func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, root: String? = nil, budget: Int = 0, until: Double = 0, owner: String? = nil) -> URL {
+    func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, sounds: Bool = false, root: String? = nil, budget: Int = 0, until: Double = 0, owner: String? = nil) -> URL {
         start()
         guard port != 0, url.host != nil, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return url }
         return q.sync {
             counter += 1
             let id = String(counter)
-            map[id] = Entry(url: url, size: size, aid: aid, root: root ?? id, budget: budget, until: until, owner: owner ?? id)
+            map[id] = Entry(url: url, size: size, aid: aid, sounds: sounds, root: root ?? id, budget: budget, until: until, owner: owner ?? id)
             if owner == nil { owners.insert(id) }
             let name = url.lastPathComponent.isEmpty ? "x" : url.lastPathComponent
             return URL(string: "http://127.0.0.1:\(port)/u/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "x")") ?? url
@@ -231,7 +231,7 @@ final class AuthProxy: NSObject {
     }
 
     /// Playlist: every address in it goes through here.
-    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, root: String, budget: Int, owner: String) -> Data {
+    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, sounds: Bool, root: String, budget: Int, owner: String) -> Data {
         guard var text = String(data: body, encoding: .utf8) else { return body }
         if let z = size {
             let all = AuthProxy.levels(text)
@@ -239,7 +239,7 @@ final class AuthProxy: NSObject {
             if let c = AuthProxy.levels(text).first, !root.isEmpty { q.sync { ladders[root] = Ladder(all: all, chosen: c) } }
         }
         var ends: [Double] = []
-        text = AuthProxy.onlySound(aid, of: text)
+        text = sounds ? AuthProxy.allSounds(aid, of: text) : AuthProxy.onlySound(aid, of: text)
         if text.contains("#EXTINF:") && !root.isEmpty {
             var at = 0.0, l: [Double] = []
             for line in text.components(separatedBy: "\n") where line.hasPrefix("#EXTINF:") {
@@ -332,6 +332,22 @@ final class AuthProxy: NSObject {
         let stay = Set(keep.map { $0.inf })
         let gone = Set(found.filter { !stay.contains($0.inf) }.flatMap { [$0.inf, $0.uri] })
         return lines.enumerated().filter { !gone.contains($0.offset) }.map { $0.element }.joined(separator: "\n")
+    }
+
+    /// The same for iOS' own player: every sound track stays, so that it can change the sound by itself in the running film. The names begin
+    /// with their place in the list ("2. English"): by that the asked one is found again. The asked one is the one it begins with.
+    static func allSounds(_ aid: Int, of text: String) -> String {
+        var lines = text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
+        let at = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-MEDIA:") && lines[$0].contains("TYPE=AUDIO") }
+        guard at.count > 1 else { return text }
+        let first = aid > 0 && aid <= at.count ? at[aid - 1] : (at.first { lines[$0].contains("DEFAULT=YES") } ?? at[0])
+        for (n, i) in at.enumerated() {
+            var l = lines[i].replacingOccurrences(of: ",DEFAULT=YES", with: "").replacingOccurrences(of: ",DEFAULT=NO", with: "")
+                .replacingOccurrences(of: ",AUTOSELECT=YES", with: "").replacingOccurrences(of: ",AUTOSELECT=NO", with: "")
+            l = l.replacingOccurrences(of: "NAME=\"", with: "NAME=\"\(n + 1). ")
+            lines[i] = l + (i == first ? ",DEFAULT=YES,AUTOSELECT=YES" : ",DEFAULT=NO,AUTOSELECT=YES")
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// A list with several sound tracks: only the asked one stays. The player keeps them in an order of its own (by name),
@@ -513,7 +529,7 @@ final class AuthProxy: NSObject {
                 if let f = f, n > 100_000, !h { proxy.measured(Double(n) * 8 / 1000 / max(0.1, Date().timeIntervalSince(f) + min(0.3, f.timeIntervalSince(asked) / 2))) }
             }
             if isList {
-                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: entry.url, size: entry.size, aid: entry.aid, root: entry.root, budget: entry.budget, owner: entry.owner) : body
+                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: entry.url, size: entry.size, aid: entry.aid, sounds: entry.sounds, root: entry.root, budget: entry.budget, owner: entry.owner) : body
                 let head = "HTTP/1.1 \(status == 206 ? 200 : status) x\r\nContent-Type: \(type.isEmpty ? "application/vnd.apple.mpegurl" : type)\r\nContent-Length: \(out.count)\r\nConnection: close\r\n\r\n"
                 conn.send(content: Data(head.utf8) + out, completion: .contentProcessed { _ in })
             }

@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.6.3"
+let appVersion = "0.6.4"
 /// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
 private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
@@ -157,9 +157,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         dim.isHidden = true; glow.isHidden = true
 
         film.js = { [weak self] s in self?.js(s) }
-        film.signed = { [weak self] url, id, aid, at, asIs, so, size, done in
+        film.signed = { [weak self] url, id, aid, at, asIs, so, size, all, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
-            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "tv": tvName], in: nil, in: .page) { r in
+            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "all": all, "tv": tvName], in: nil, in: .page) { r in
                 guard case .success(let v) = r, let a = v as? String, !a.isEmpty else { done(nil); return }
                 self?.takeCookies { _ in
                     // iOS' player sends the cookies it finds in the app's own store: only those that outlive the app are there, and with

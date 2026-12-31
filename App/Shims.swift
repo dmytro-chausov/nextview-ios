@@ -91,6 +91,7 @@ enum Shims {
     /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second),
     /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted;
     /// `so`: the subtitles come so many tenths of a second later, null = none (they are in the list: a TV shows only what is in the stream);
+    /// `all`: every sound track in the list;
     /// `size`: [height, kbit/s, the largest height on Auto], 0 = any; `tv`: a name for this TV, so that the server converts a film for it only once.
     static let signed = #"""
     try{
@@ -114,6 +115,8 @@ enum Shims {
       const to=location.origin+base+'/cast/';
       if(kind==='cut'){
         let a=q.get('a')||'0';
+        // Every sound track in it, the asked one first to be heard: the app changes it in the running film. (`num`: server 0.0.90.)
+        const each=all&&q.get('all')==='1'&&aid>0,opened=a;
         if(q.get('all')==='1'&&aid>1){
           // The list holds every sound track: the asked one is found by its place in it.
           const t=await(await fetch(u.href,{credentials:'same-origin'})).text();
@@ -135,7 +138,7 @@ enum Shims {
             if(f.length&&f.length<v.length)max=String(Math.max.apply(null,f));
           }
         }
-        const c=to+'cut/'+tok+'/master.m3u8?a='+a+(asIs?'':'&no=hevc')+(only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs;
+        const c=to+'cut/'+tok+'/master.m3u8?a='+(each?opened:a)+(each?'&all=1&num='+aid:'')+(asIs?'':'&no=hevc')+(only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs;
         // (cut in HEVC only and the TV does not take it: the server converts the film itself)
         if(asIs||(await fetch(c,{credentials:'same-origin'})).ok)return c;
         aid=+a+1;q.delete('audio');if(less)q.set('q','h'+only.slice(1));else q.delete('q');
