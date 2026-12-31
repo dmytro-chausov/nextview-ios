@@ -338,10 +338,10 @@ final class Film: NSObject {
                 DispatchQueue.main.async {
                     guard let me = self, still() else { return }
                     guard code == 200 else { miss(code > 0 ? "\(code)" : e?.localizedDescription ?? "no answer"); return }
+                    guard p.jump(to: k) else { miss("the film is still loading"); return }
                     me.tvBusy = false
                     me.tvStage = (st.id, k, sig)
                     me.tvMade = ask
-                    p.jump(to: k)
                     me.ev(String(format: "AirPlay: copy %d after %.1f s: ", k, Date().timeIntervalSince(t0)) + sig)
                     me.tvLines() // (something else may have been asked for meanwhile)
                 }

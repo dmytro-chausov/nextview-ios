@@ -208,11 +208,13 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     private(set) var copy = 0
     private var long: Double { let d = item.duration.seconds; return copies > 1 && d.isFinite && d > 0 ? d / Double(copies) : 0 }
     private var base: Double { Double(copy) * long }
-    func jump(to k: Int) {
-        guard placed, !gone, over == nil, k > copy, k < copies, long > 0 else { return }
+    /// false: not possible now (the film is still loading)
+    func jump(to k: Int) -> Bool {
+        guard placed, !gone, over == nil, k > copy, k < copies, long > 0 else { return false }
         let at = position
         copy = k
         seek(at)
+        return true
     }
     /// The end of the film inside such a list: iOS would go on with the next copy.
     func copyEnds() -> Bool {
