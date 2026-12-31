@@ -64,6 +64,8 @@ final class Film: NSObject {
     private var remoteSet = false
     // AirPlay to a TV: the film goes there by a signed address, in iOS' own player.
     private var fileId = 0, tvRoute = false, tvBad = false, tvPlain = false, tvBare = false, tvNo = 0, tvAlone: Date?
+    /// The TV has shown the film since AirPlay came on: only then is anything more tried there than the plainest way.
+    private var tvGood = false, tvGoodAt: Date?
     private var tvSub = (n: 0, of: 0, shift: 0.0)     // the subtitle the page shows: its place in the list, how many, moved by seconds
     private struct TvAsk: Equatable { var url = "", aid = 0, h = 0, kbps = 0, top = 0, subs = false, of = 0, shift = 0 }
     private var tvMade = TvAsk(), tvWork: DispatchWorkItem? // what the TV's address was made with; a change on its way
@@ -128,7 +130,7 @@ final class Film: NSObject {
         nextDrop()
         guard let p = player else {
             pauseSeq = 0; seekSeq = 0; nextBad = 0; speed = 1; events = []; reopened = []; asleepAt = nil
-            if tvRoute && !tvBad { tvFirst(url, aid, start, paused) } else { open(url, aid, start, paused) }
+            if tvRoute && !tvBad && tvGood { tvFirst(url, aid, start, paused) } else { open(url, aid, start, paused) }
             return
         }
         // The page tells the place by its own clock; near enough means "go on from here".
@@ -180,12 +182,12 @@ final class Film: NSObject {
 
     /// The plain way: the address is opened anew, with a short stop.
     private func open(_ url: String, _ aid: Int, _ start: Double, _ paused: Bool, onTv: URL? = nil) {
-        if onTv != nil && tv, let k = (player as? Apple)?.hand() { tvKeep = k }
+        if onTv != nil && tv && tvGood, let k = (player as? Apple)?.hand() { tvKeep = k }
         let keep = onTv == nil ? nil : tvKeep
         if keep == nil { tvKeep?.av.replaceCurrentItem(with: nil) }
         tvKeep = nil
         clear()
-        tv = onTv != nil; tvAlone = nil; tvNo += 1
+        tv = onTv != nil; tvAlone = nil; tvGoodAt = nil; tvNo += 1
         curUrl = url
         cur = want
         wantAid = aid; seen = false; seeking = false
@@ -193,7 +195,7 @@ final class Film: NSObject {
         note = "opening"; facts = ""
         opened = Date()
         MpvLog.shared.clear()
-        noPictureAt = tv || url.contains("/hls/") ? 45 : 20
+        noPictureAt = tv && tvMade.subs ? 20 : tv || url.contains("/hls/") ? 45 : 20
         authFailed = false
         if view.frame.width < 2 { view.frame = hostBounds() }
         // The person's own server wants the signed-in session: the player asks the app's little server, which adds it.
@@ -232,7 +234,7 @@ final class Film: NSObject {
     @objc private func routeLook() {
         let on = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } && !UIScreen.main.isCaptured
         if on == tvRoute { return }
-        tvRoute = on; tvBad = false; tvPlain = false; tvBare = false
+        tvRoute = on; tvBad = false; tvPlain = false; tvBare = false; tvGood = false; tvGoodAt = nil
         guard let p = player else {
             if !on && !curUrl.isEmpty { open(curUrl, wantAid, tvAt, !wantPlay); tell() } // (it was on its way to the TV)
             return
@@ -278,7 +280,7 @@ final class Film: NSObject {
     /// What the TV should get now. On Auto it chooses among all sizes itself. The subtitles go into the stream when one is on (and stay
     /// there when it is switched off).
     private func tvAsk(new: Bool = false) -> TvAsk {
-        let on = tvSub.n > 0 && !tvBare
+        let on = tvSub.n > 0 && !tvBare && tvGood
         var a = TvAsk(url: curUrl, aid: wantAid)
         if on { a.subs = true; a.of = tvSub.of; a.shift = Int((tvSub.shift * 10).rounded()) }
         else if !new && !tvBare { a.subs = tvMade.subs; a.of = tvMade.of; a.shift = tvMade.shift }
@@ -310,7 +312,10 @@ final class Film: NSObject {
     private func tvFailed(_ why: String, speaker: Bool = false) {
         guard let p = player else { return }
         ev("AirPlay: " + why)
+        let was = tvGood
+        tvGood = false // the next try is made from scratch, with a player of its own
         if tvMade.subs && !tvBare { tvBare = true; opened = Date(); toTv(at: position(p)); return }
+        if was { opened = Date(); toTv(at: position(p)); return }
         if !speaker && !tvPlain { tvPlain = true; opened = Date(); toTv(at: position(p)); return }
         tvBad = true
         open(curUrl, wantAid, position(p), !wantPlay)
@@ -320,9 +325,14 @@ final class Film: NSObject {
     /// Four times a second. A loudspeaker takes AirPlay too, but no picture: then the film stays on the phone.
     private func tvLook(_ a: Apple) -> Bool {
         a.view.onTv(a.external)
+        // First the film alone, the way every TV took it so far. Once it has run there for some seconds the subtitles come too.
+        if a.external && seen && a.position > 0 {
+            if tvGoodAt == nil { tvGoodAt = Date() }
+            if !tvGood && Date().timeIntervalSince(tvGoodAt!) > 4 { tvGood = true; ev("AirPlay: the TV shows the film"); tvLines() }
+        } else { tvGoodAt = nil }
         if a.external || !seen { tvAlone = nil; return true }
         if tvAlone == nil { tvAlone = Date() }
-        if Date().timeIntervalSince(tvAlone!) > 8 { tvFailed("it takes only the sound", speaker: true); return false }
+        if Date().timeIntervalSince(tvAlone!) > 12 { tvFailed("it takes only the sound", speaker: true); return false }
         return true
     }
 

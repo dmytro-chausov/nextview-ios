@@ -83,14 +83,10 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
 
     init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false, keep: Kept? = nil) {
         self.url = url; self.view = view; self.paused = paused; self.speed = speed
-        // For a TV the server gets the page's own cookies along, all of them. With only a part (iOS keeps those that outlive the app)
-        // Nextcloud signs in anew by itself, and the page is thrown out of its session.
-        let jar = tv ? AuthProxy.shared.jar(for: url) : []
-        item = jar.isEmpty ? AVPlayerItem(url: url) : AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: jar]))
+        item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = 120
         item.startsOnFirstEligibleVariant = true
-        av = keep?.av ?? AVPlayer()
-        av.replaceCurrentItem(with: item)
+        if let k = keep { av = k.av; av.replaceCurrentItem(with: item) } else { av = AVPlayer(playerItem: item) }
         super.init()
         target = start
         // A TV fetches the film itself: only an address it can open without a login may go there, never the app's little server.
@@ -143,7 +139,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         }
         guard item.status == .readyToPlay, !placed else { return }
         placed = true
-        if av.allowsExternalPlayback { lines(line) }
+        if av.allowsExternalPlayback && line > 0 { lines(line) }
         // A jump may have been asked for while it was opening.
         seek(target ?? start)
         if !paused { play() }
