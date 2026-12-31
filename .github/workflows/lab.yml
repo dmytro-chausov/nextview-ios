@@ -3,7 +3,8 @@ on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
   start:
-    runs-on: macos-26
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
