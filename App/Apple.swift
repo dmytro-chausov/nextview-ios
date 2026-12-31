@@ -81,12 +81,12 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     private var line = 0, lineNo = 0                // the subtitle a TV shows, by its place in the list (0 = none)
     private var shown = 0.0, countedAt = Date(), lost = 0, stalls = 0, logAt = Date.distantPast
 
-    init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false, keep: Kept? = nil) {
+    init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false) {
         self.url = url; self.view = view; self.paused = paused; self.speed = speed
         item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = 120
         item.startsOnFirstEligibleVariant = true
-        if let k = keep { av = k.av; av.replaceCurrentItem(with: item) } else { av = AVPlayer(playerItem: item) }
+        av = AVPlayer(playerItem: item)
         super.init()
         target = start
         // A TV fetches the film itself: only an address it can open without a login may go there, never the app's little server.
@@ -113,21 +113,6 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
             self?.finish(.error, (n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)?.localizedDescription ?? "stopped")
         })
         ends.append(c.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main) { [weak self] _ in self?.stalls += 1 })
-    }
-
-    /// A film on a TV gets another size or sound track: the player itself (and with it the connection to the TV) is handed on to the
-    /// next one, only what it plays is replaced.
-    struct Kept { let av: AVPlayer }
-    func hand() -> Kept? {
-        if gone || av.status == .failed { return nil }
-        gone = true
-        obs.forEach { $0.invalidate() }; obs = []
-        ends.forEach { NotificationCenter.default.removeObserver($0) }; ends = []
-        pip?.delegate = nil; pip = nil
-        av.pause()
-        view.film.player = nil
-        view.removeFromSuperview()
-        return Kept(av: av)
     }
 
     private func look(_ start: Double) {

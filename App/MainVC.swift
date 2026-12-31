@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.6.4"
+let appVersion = "0.6.5"
 /// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
 private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
@@ -157,16 +157,11 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         dim.isHidden = true; glow.isHidden = true
 
         film.js = { [weak self] s in self?.js(s) }
-        film.signed = { [weak self] url, id, aid, at, asIs, so, size, all, done in
+        film.signed = { [weak self] url, id, aid, at, asIs, so, size, all, one, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
-            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "all": all, "tv": tvName], in: nil, in: .page) { r in
+            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "all": all, "tv": one ? tvName : ""], in: nil, in: .page) { r in
                 guard case .success(let v) = r, let a = v as? String, !a.isEmpty else { done(nil); return }
-                self?.takeCookies { _ in
-                    // iOS' player sends the cookies it finds in the app's own store: only those that outlive the app are there, and with
-                    // such a part Nextcloud signs in anew by itself and throws the page out. So the store gets all of them.
-                    AuthProxy.shared.cookies.forEach { HTTPCookieStorage.shared.setCookie($0) }
-                    done(a)
-                }
+                done(a)
             }
         }
         film.poster = { [weak self] url, done in

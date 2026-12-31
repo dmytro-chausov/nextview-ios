@@ -89,7 +89,7 @@ enum Shims {
 
     /// The address of the film a TV can open without a login (AirPlay): the server signs one for the film, valid for 12 hours;
     /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second),
-    /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted;
+    /// `asIs`: a film cut in HEVC goes as it is, otherwise only H.264 is asked for (HEVC and HDR may be what leaves a TV black);
     /// `so`: the subtitles come so many tenths of a second later, null = none (they are in the list: a TV shows only what is in the stream);
     /// `all`: every sound track in the list;
     /// `size`: [height, kbit/s, the largest height on Auto], 0 = any; `tv`: a name for this TV, so that the server converts a film for it only once.
@@ -144,7 +144,7 @@ enum Shims {
         aid=+a+1;q.delete('audio');if(less)q.set('q','h'+only.slice(1));else q.delete('q');
       }
       const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
-      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
+      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+subs+(tv?'&tv='+tv:'');
     }catch(e){return ''}
     """#
 
