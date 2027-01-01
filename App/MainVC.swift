@@ -361,6 +361,16 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         web.isHidden = false
     }
 
+    /// The server's address was typed without "https://", and no page of it has come yet.
+    private var bareServer = false
+
+    /// An address inside one's own four walls: nothing of it goes over the internet.
+    static func atHome(_ host: String) -> Bool {
+        let h = host.lowercased(), n = h.split(separator: ".").map { Int($0) ?? -1 }
+        if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".lan") || h.hasSuffix(".home.arpa") || (!h.isEmpty && !h.contains(".") && !h.contains(":")) { return true }
+        return n.count == 4 && !n.contains { $0 < 0 || $0 > 255 } && (n[0] == 10 || n[0] == 127 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && (16...31).contains(n[1])))
+    }
+
     private func openLibrary() {
         guard !server.isEmpty, let u = URL(string: server + "/index.php/apps/nextview/") else { showSetup(); return }
         prepareWeb()
@@ -607,7 +617,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func homeMessage(_ name: String, _ arg: Any?) {
         switch name {
         case "library":
-            if let s = arg as? String { server = s; openLibrary() }
+            if let s = arg as? String { bareServer = false; server = s; openLibrary() }
+        case "libraryBare":
+            if let s = arg as? String { bareServer = true; server = s; openLibrary() }
         case "signOut":
             d.set(false, forKey: "signedIn")
             server = ""; continueJson = ""; continueFor = ""
@@ -694,6 +706,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
         guard w === web, let u = w.url?.absoluteString else { return }
         uncover()
+        if !showingSetup { bareServer = false }
         if !showingSetup { hasSession { _ in } } // remembered for the next start
         roomTimer?.invalidate()
         if roomKey(u) != "" {
@@ -703,6 +716,14 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard w === web, (error as NSError).code != NSURLErrorCancelled else { return }
+        // Typed without "https://" and nobody answers that way: at home many servers have only plain http. On the internet never by
+        // itself: the password would travel for everybody to read.
+        if bareServer, server.hasPrefix("https://"), MainVC.atHome(hostOf(server)) {
+            bareServer = false
+            server = "http://" + server.dropFirst(8)
+            openLibrary()
+            return
+        }
         uncover()
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLStringErrorKey] as? String ?? server
         let page = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"

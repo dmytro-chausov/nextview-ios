@@ -279,18 +279,18 @@ enum Shims {
     window.NVHome=(function(){
     var D=__NV_DATA__;
     var P=function(m,d){try{window.webkit.messageHandlers.nv.postMessage({m:m,d:d})}catch(e){}};
-    function clean(s){s=(s||'').trim();if(!s)return '';if(!/^https?:\/\//i.test(s))s='https://'+s;
+    function clean(s){s=(s||'').replace(/\s+/g,'');if(!s)return '';if(!/^https?:\/\//i.test(s))s='https://'+s;
     s=s.replace(/\/(index\.php)?(\/apps\/.*|\/login.*)?$/i,'').replace(/\/+$/,'');var m=/^https?:\/\/([^\/?#]+)/i.exec(s);return m&&m[1]?s:''}
     var ROOM=/^(https?:\/\/[^\/]+(?:\/[^?#]*?)?)\/(?:index\.php\/)?apps\/nextview\/party\/([A-Za-z0-9_-]+)/i;
     return {
       data:function(){return JSON.stringify(D)},
-      library:function(t){var s=clean(t);if(!s)return false;D.server=s;P('library',s);return true},
+      library:function(t){var s=clean(t);if(!s)return false;D.server=s;P(/^\s*https?:/i.test(t)?'library':'libraryBare',s);return true},
       signOut:function(){D.server='';P('signOut',null)},
       quit:function(){},
       option:function(n,on){P('option',{n:n,on:!!on})},
       playLocal:function(){},dropLocal:function(){},
       watch:function(id){P('watch',String(id))},
-      room:function(t){t=(t||'').trim();if(!ROOM.test(t))return false;P('room',t);return true},
+      room:function(t){t=(t||'').replace(/\s+/g,'');if(t&&!/^https?:\/\//i.test(t))t='https://'+t;if(!ROOM.test(t))return false;P('room',t);return true},
       forget:function(l){P('forget',l)},
       remember:function(j){P('remember',j)},
       player:function(on){P('player',!!on)},
