@@ -2,15 +2,24 @@ name: lab
 on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
-  start:
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+  one:
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: |
-          (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
+          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          xcrun simctl boot "$UDID" &
+          mkdir Lab.app; cp lab/Info.plist Lab.app/
+          xcrun -sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios17.0-simulator lab/one/*.swift -o Lab.app/Lab 2>&1 | grep -E "error" ; ls Lab.app
+          codesign -s - Lab.app
+          wait; xcrun simctl bootstatus "$UDID" -b >/dev/null
+          (python3 lab/one/srv.py > srv.log 2>&1 &)
+          xcrun simctl install "$UDID" Lab.app
+          (xcrun simctl io "$UDID" recordVideo --codec h264 --force one.mp4 & echo $! > rec; wait) &
           sleep 2
-          swiftc lab/two.swift -o two
-          echo "== HEVC 4K + H.264 480p"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st/all.m3u8 60.96 || true
-          echo "== H.264 720p + 480p"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st2/all.m3u8 90.023 || true
+          perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$UDID" lab.cookies | grep APP || true
+          kill -INT $(cat rec); sleep 5; grep SRV srv.log | head -90; ls -la one.mp4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: one, path: one.mp4, retention-days: 3 }
