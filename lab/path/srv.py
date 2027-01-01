@@ -1,5 +1,5 @@
 # The home server as it is: a line of 31 Mbit/s that starts slowly after a rest, big sizes made only a little faster than the film runs.
-import http.server,re,time,os,threading
+import sys,http.server,re,time,os,threading
 D=os.path.join(os.path.dirname(os.path.abspath(__file__)),'st'); T0=time.time()
 NULL=b'\x47\x1f\xff\x10'+b'\xff'*184; BYTES={'1440':6000000,'480':900000}; RATE={'1440':1.3,'480':5}
 line=threading.Lock(); busy=[0.0,0.0] # last byte at, going since
@@ -9,7 +9,7 @@ def pace(n):
         if now-busy[0]>0.3: busy[1]=now
         t=now-busy[1]; k=(3 if t<0.35 else 12 if t<0.7 else 31)*1e6/8
         time.sleep(n/k); busy[0]=time.time()
-lock=threading.Lock(); S={}
+NEW=len(sys.argv)>1; lock=threading.Lock(); S={}
 def made(q,n):
     with lock:
         now=time.time(); s=S.get(q)
@@ -24,11 +24,11 @@ class H(http.server.BaseHTTPRequestHandler):
         p,_,qs=self.path.partition('?'); code=200; a=0; typ='video/mp2t'; f=None; more=0
         if '/file/' in p: f=D+'/film.mkv'; typ='video/x-matroska'
         elif p.endswith('index.m3u8'):
-            q=re.search(r'q=h(\d+)',qs).group(1); b=open(D+'/%s/index.m3u8'%q).read(); b=re.sub(r'(?m)^(s\d+\.ts)$',r'seg/%s/\1'%q,b).encode(); typ='application/vnd.apple.mpegurl'
+            q=re.search(r'q=h(\d+)',qs).group(1); made(q,int(float(re.search(r'start=([\d.]+)',qs).group(1))//4)); b=open(D+'/%s/index.m3u8'%q).read(); b=re.sub(r'(?m)^(s\d+\.ts)$',r'seg/%s/\1'%q,b).encode(); typ='application/vnd.apple.mpegurl'
         else:
             m=re.search(r'/seg/(\d+)/s(\d+)\.ts$',p); q,n=m.group(1),int(m.group(2))
             if (q,n) not in done:
-                t=made(q,n)
+                t=made(q,n) if n or not NEW or q not in S else time.time()+2.5
                 while time.time()<t: time.sleep(0.05)
                 done.add((q,n))
             f=D+'/%s/s%05d.ts'%(q,n); b=open(f,'rb').read(); b+=NULL*max(0,(BYTES[q]-len(b))//188); f=None

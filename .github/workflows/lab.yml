@@ -18,7 +18,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Lab.app" || exit 1
           open -a Simulator; sleep 8
-          (python3 lab/path/srv.py > srv.log 2>&1 &)
+          (python3 lab/path/srv.py ${{ matrix.src == 'App' && 'new' || '' }} > srv.log 2>&1 &)
           (perl -e 'alarm 260; exec @ARGV' xcrun simctl launch --console-pty "$UDID" lab.path > out.txt 2>&1) & L=$!
           for i in $(seq 220); do sleep 1; grep -q BACKGROUND out.txt && break; kill -0 $L 2>/dev/null || break; done
           xcrun simctl launch "$UDID" com.apple.Preferences; sleep 8; xcrun simctl launch "$UDID" lab.path

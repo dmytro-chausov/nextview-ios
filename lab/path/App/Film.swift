@@ -562,13 +562,15 @@ final class Film: NSObject {
 
     private func nextOpen(_ url: String, _ aid: Int) {
         guard let p = player, let a = address(url) else { return }
-        // A big size takes the server about ten seconds from a 4K film: with too short a lead all of it had to begin again.
-        let lead = !wantPlay ? 0 : converted(url) ? (want.h > 1080 ? 12.0 : 7.0) : 5.0
+        // A big size takes the server about ten seconds from a 4K film: with too short a lead it was begun twice.
+        let lead = !wantPlay ? 0 : converted(url) ? (want.h > 1080 ? 10.0 : 7.0) : 5.0
         nextStart(a, url, aid, position(p) + lead * Double(speed), lead, misses: 0)
         ev("next: opening beside the film")
     }
 
-    private func nextStart(_ a: URL, _ url: String, _ aid: Int, _ target: Double, _ lead: Double, misses: Int) {
+    private func nextStart(_ page: URL, _ url: String, _ aid: Int, _ target: Double, _ lead: Double, misses: Int) {
+        // The server begins with the piece the new one waits at, not with the one on the screen now: that one is never shown.
+        let a = !converted(url) ? page : URL(string: page.absoluteString.replacingOccurrences(of: "([?&]start=)[0-9.]+", with: String(format: "$1%.2f", max(0, target)), options: .regularExpression)) ?? page
         // It loads, makes the picture of exactly that second and waits there without a sound.
         let (q, v) = make(AuthProxy.shared.wrap(a, size: want, aid: isList(url) ? aid : 0, sounds: native(url)), url, start: target, aid: isList(url) ? 0 : aid, waiting: true, silent: true)
         view.insertSubview(v, at: 0) // under the picture that is shown
