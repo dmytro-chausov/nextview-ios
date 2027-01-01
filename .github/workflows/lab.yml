@@ -2,28 +2,12 @@ name: lab
 on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
-  one:
+  sets:
     strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - run: |
-          set +e
-          ls -d /Applications/Xcode_26*.app; X=$(ls -d /Applications/Xcode_26*.app | tail -1); [ -n "$X" ] && export DEVELOPER_DIR=$X/Contents/Developer
-          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
-          xcrun simctl boot "$UDID" &
-          mkdir Lab.app; cp lab/Info.plist Lab.app/
-          xcrun -sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios17.0-simulator lab/one/*.swift -o Lab.app/Lab 2>&1 | grep -E "error" ; ls Lab.app
-          codesign -s - Lab.app
-          wait; xcrun simctl bootstatus "$UDID" -b >/dev/null
-          (python3 lab/one/srv.py > srv.log 2>&1 &)
-          xcrun simctl install "$UDID" Lab.app
-          open -a Simulator; sleep 8
-          for n in 1 2 3 4; do
-            (perl -e 'alarm 100; exec @ARGV' xcrun simctl launch --console-pty "$UDID" lab.cookies > out$n.txt 2>&1) &
-            L=$!
-            sleep 15
-            if [ $(grep -c APP out$n.txt) -ge 1 ]; then wait $L; grep APP out$n.txt; grep LONG srv.log | head -14; break; fi
-            echo "no start $n"; kill $L; xcrun simctl terminate "$UDID" lab.cookies; sleep 3
-          done
+          (python3 -m http.server 8009 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          swiftc lab/sets/play.swift -o play && sleep 1 && ./play
