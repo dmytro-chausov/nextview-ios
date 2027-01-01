@@ -40,7 +40,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 if u:
                     if n0<u[0] or n0>u[0]+15: u[:]=[n0,time.time()]; print('SRV %6.1f stage run again from %d'%(time.time()-T0,n0),flush=True)
                     while time.time()<u[1]+2+(n0-u[0]+1)*4/1.3: time.sleep(0.05)
-                b=open(D+'/%s/%s'%(d,n),'rb').read()
+                b=open(D+'/%s/%s'%(d,n),'rb').read(); print('SRV %6.1f   sent %s'%(time.time()-T0,w),flush=True)
         elif p.endswith('index.m3u8'):
             q=re.search(r'q=h(\d+)',qs).group(1); made(q,int(float(re.search(r'start=([\d.]+)',qs).group(1))//4)); b=open(D+'/%s/index.m3u8'%q).read(); b=re.sub(r'(?m)^(s\d+\.ts)$',r'seg/%s/\1'%q,b).encode(); typ='application/vnd.apple.mpegurl'
         else:

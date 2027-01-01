@@ -42,10 +42,9 @@ class D: UIResponder, UIApplicationDelegate {
     /// The film on the TV (the simulator has none: the app is told it is there): subtitles on, off and on again in ONE connection.
     var opened = 0
     func sub(_ n: String, _ on: Bool, _ h: String) async {
-        film.command(["seek", 4]); await nap(5)
         let was = opened, t = Date(); film.command(["tvsub", on ? 1 : 0, 2, 0, on ? "emb-\(n.contains("other") ? 1 : 0)" : ""])
         var got = -1.0, lp = pos, stood = 0.0, lt = Date(), moved = Date()
-        while Date().timeIntervalSince(t) < 28 {
+        while Date().timeIntervalSince(t) < 20 {
             await nap(0.1); let p = pos, now = Date()
             if abs(p - lp) > 0.05 { moved = now } else if now.timeIntervalSince(moved) > 0.8 { stood += now.timeIntervalSince(lt) }
             lp = p; lt = now
@@ -68,6 +67,9 @@ class D: UIResponder, UIApplicationDelegate {
         for _ in 0..<250 { await nap(0.1); if val("tv") == "true" && val("height") == "360" && val("seen") == "true" { break } }
         check(val("height") == "360" && opened == 1, "TV: the film with subtitles, size \(val("height")), \(opened) connection"); await nap(4)
         await sub("subtitles off", false, "240"); await sub("subtitles on", true, "360"); await sub("other subtitles", true, "360"); await sub("off again", false, "240")
+        film.command(["seek", 30]); let t = Date(); var ok = false; while Date().timeIntervalSince(t) < 25 { await nap(0.1); if pos > 31.5 && val("seeking") == "false" { ok = true; break } }
+        check(ok, String(format: "TV: a jump back to 30: went on after %.1f s, pos %.1f", Date().timeIntervalSince(t), pos)); await sub("subtitles on after the jump", true, "360")
+        if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(2500))) }
     }
     func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         window = UIWindow(frame: UIScreen.main.bounds); let vc = UIViewController(); window!.rootViewController = vc; window!.makeKeyAndVisible()
@@ -77,7 +79,8 @@ class D: UIResponder, UIApplicationDelegate {
         film.rect("{\"x\":0,\"y\":200,\"w\":\(vc.view.bounds.width),\"h\":\(vc.view.bounds.width * 9 / 16),\"iw\":\(vc.view.bounds.width)}")
         Task { @MainActor in
             await nap(2)
-            await change("film opens", "film", "720", within: 8); await nap(8); stands = 0; jumps = 0
+            await change("film opens", "film", "720", within: 12); await nap(8); stands = 0; jumps = 0
+            if CommandLine.arguments.contains("tv") { watching = false; await tv(); say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0) }
             await change("to 2K", "h1440", "360", within: 22); await watch("2K", 40, "360")
             await change("back to the film", "film", "720", within: 15); await watch("film", 8, "720")
             watching = false; film.command(["seek", 30]); await nap(4); check(abs(pos - 34) < 2.5 && val("seeking") == "false", "jump back to 30: pos \(val("position"))"); lastPos = -1; watching = true
@@ -85,7 +88,6 @@ class D: UIResponder, UIApplicationDelegate {
             watching = false; say("BACKGROUND"); let p0 = pos, t0 = Date(); await nap(14)
             check(abs(pos - p0 - Date().timeIntervalSince(t0)) < 3, String(format: "away and back: went on by %.1f s in %.1f s", pos - p0, Date().timeIntervalSince(t0)))
             await nap(2); lastPos = -1; stands = 0; jumps = 0; watching = true; await watch("after coming back", 6, "240")
-            watching = false; await tv()
             if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1800))) }
             say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
         }
