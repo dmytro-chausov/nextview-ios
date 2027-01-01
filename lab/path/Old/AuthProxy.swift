@@ -186,7 +186,7 @@ final class AuthProxy: NSObject {
         meter.lock(); meterOf.came(n, goes: goes, at: ProcessInfo.processInfo.systemUptime); meter.unlock()
     }
 
-    func forgetSpeed() { meter.lock(); meterOf.clear(); meter.unlock() }
+    func forgetSpeed() { meter.lock(); meterOf.clear(at: ProcessInfo.processInfo.systemUptime); meter.unlock() }
 
     /// After a longer sleep of the app iOS may have taken the socket away without a word: a new one for the next film.
     func restart() { listener?.cancel(); listener = nil; port = 0 }

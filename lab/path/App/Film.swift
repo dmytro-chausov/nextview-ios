@@ -408,15 +408,10 @@ final class Film: NSObject {
         tvSub = d.count > 2 ? (max(0, Int(d[0])), max(0, Int(d[1])), max(-3600, min(3600, d[2]))) : (0, 0, 0)
     }
 
-    /// Subtitles were in the picture from the start (a list with converted copies only) and are off now: the film's own picture needs
-    /// a list of its own. That is one new connection, but after it the TV gets the whole size again.
-    private var ownAgain: Bool {
-        guard tv, let st = tvStage, !st.two, !tvMade.burn.isEmpty, tvBurn.isEmpty || tvBare, !tvNoOrig, !tvNoStage, tvLow == 0, srcW < Film.tvNoOwn else { return false }
-        return asked.h == 0 || asked.h > 1440
-    }
-
     /// The TV shows what the page asks for. Another subtitle is switched on in the running film; another size or sound track needs
     /// a new address, subtitles moved in time or added to the list too: a moment later, so that several presses are one.
+    /// Subtitles switched off stay in the same list (converted, up to 1440p): the film's own size would need a new connection,
+    /// and a TV that refuses it drops AirPlay altogether. It is tried when a showing begins without subtitles.
     private func tvLines() {
         tvWork?.cancel(); tvWork = nil
         guard tv, let a = player as? Apple else { return }
@@ -433,7 +428,7 @@ final class Film: NSObject {
             tvSound(a)
             return
         }
-        let w = DispatchWorkItem { [weak self] in if let s = self, s.tv, !s.tvBusy { if s.tvStage != nil && !s.ownAgain { s.tvNext(s.tvAsk()) } else { s.toTv() } } }
+        let w = DispatchWorkItem { [weak self] in if let s = self, s.tv, !s.tvBusy { if s.tvStage != nil { s.tvNext(s.tvAsk()) } else { s.toTv() } } }
         tvWork = w
         // (subtitles moved in time: several presses; switched off: perhaps only because another language is being picked)
         let moved = ask.shift != tvMade.shift && ((ask.subs && tvMade.subs) || (!ask.burn.isEmpty && ask.burn == tvMade.burn))

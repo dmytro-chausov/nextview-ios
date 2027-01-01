@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+var labTv = false
 let appVersion = "lab"
 setbuf(stdout, nil)
 let H = "http://127.0.0.1:8009/apps/nextview/api/cast/", T0 = Date()
@@ -38,6 +39,29 @@ class D: UIResponder, UIApplicationDelegate {
         }
         if dt > 0.2 || lastPos < 0 { lastPos = p; lastAt = now }
     }
+    /// The film on the TV (the simulator has none: the app is told it is there): subtitles on, off and on again in ONE connection.
+    var opened = 0
+    func sub(_ n: String, _ on: Bool, _ h: String) async {
+        let was = opened, t = Date(), p0 = pos; film.command(["tvsub", on ? 1 : 0, 2, 0, on ? "emb-\(n.contains("other") ? 1 : 0)" : ""])
+        var s = -1.0; for _ in 0..<400 { await nap(0.1); if val("height") == h && val("seeking") == "false" { if s < 0 { s = Date().timeIntervalSince(t) } }; if s >= 0 && Date().timeIntervalSince(t) > max(7, s + 2) { break } }
+        check(s >= 0 && s < 12 && opened == was, String(format: "TV, %@: after %.1f s, size %@, %d new connections, pos %.1f -> %.1f", n, s, val("height"), opened - was, p0, pos))
+    }
+    func tv() async {
+        film.signed = { [weak self] _, _, _, at, _, so, _, _, burn, stage, done in
+            let p = stage.split(separator: "/").map(String.init), subs = burn.isEmpty ? "" : "&burn=\(burn)&so=\(so ?? 0)"
+            if p.count < 2 { done(nil); return }
+            let first = p[1] == "0" && (p.count < 3 || p[2] == "t" || p[2] == "x")
+            if first { self?.opened += 1; say("     the TV is connected anew (\(p[2]))") }
+            let orig = first && burn.isEmpty && p[2] != "x" ? "&orig=1" : ""
+            done(H + "stage/T/\(p[0])/" + (first ? "index.m3u8" : "\(Int(p[1])! + 1)/set") + String(format: "?start=%.2f", at) + "&q=h1440&audio=0" + subs + orig)
+        }
+        film.command(["seek", 2]); await nap(2)
+        film.command(["tvsub", 1, 2, 0, "emb-0"]); labTv = true
+        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil)
+        for _ in 0..<250 { await nap(0.1); if val("tv") == "true" && val("height") == "360" && val("seen") == "true" { break } }
+        check(val("height") == "360" && opened == 1, "TV: the film with subtitles, size \(val("height")), \(opened) connection"); await nap(4)
+        await sub("subtitles off", false, "240"); await sub("subtitles on", true, "360"); await sub("other subtitles", true, "360"); await sub("off again", false, "240")
+    }
     func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         window = UIWindow(frame: UIScreen.main.bounds); let vc = UIViewController(); window!.rootViewController = vc; window!.makeKeyAndVisible()
         film.view.frame = CGRect(x: 0, y: 200, width: vc.view.bounds.width, height: vc.view.bounds.width * 9 / 16); vc.view.addSubview(film.view)
@@ -54,6 +78,7 @@ class D: UIResponder, UIApplicationDelegate {
             watching = false; say("BACKGROUND"); let p0 = pos, t0 = Date(); await nap(14)
             check(abs(pos - p0 - Date().timeIntervalSince(t0)) < 3, String(format: "away and back: went on by %.1f s in %.1f s", pos - p0, Date().timeIntervalSince(t0)))
             await nap(2); lastPos = -1; stands = 0; jumps = 0; watching = true; await watch("after coming back", 6, "240")
+            watching = false; await tv()
             if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1800))) }
             say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
         }

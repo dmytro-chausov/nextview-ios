@@ -18,12 +18,25 @@ def made(q,n):
         if not s or n<s[0] or n>max(head,s[0])+15:
             s=S[q]=[n,now]; print('SRV %6.1f run %s from %d'%(now-T0,q,n),flush=True)
     return s[1]+2.5+(n-s[0]+1)*4/RATE[q]
-done=set()
+done=set(); STG={}
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def do_GET(self):
         p,_,qs=self.path.partition('?'); code=200; a=0; typ='video/mp2t'; f=None; more=0
         if '/file/' in p: f=D+'/film.mkv'; typ='video/x-matroska'
+        elif '/stage/' in p:
+            # The film eight times in one list; the 4K picture itself (orig=1) never comes, as on the TV that refuses it.
+            m=re.search(r'/stage/T/(\w+)/(.*)$',p); i,w=m.groups(); g=STG.setdefault(i,{0:None}); print('SRV %6.1f stage %s %s %s'%(time.time()-T0,i[:4],w,qs[:90]),flush=True)
+            d='1440' if 'burn=' in qs else '480'
+            if w=='index.m3u8':
+                g[0]='orig' if 'orig=1' in qs else d
+                l=open(D+'/1440/index.m3u8').read(); h=l[:l.index('#EXTINF')]; r=l[l.index('#EXTINF'):].replace('#EXT-X-ENDLIST','').strip()+'\n'
+                b=(h+'#EXT-X-DISCONTINUITY\n'.join(re.sub(r'(?m)^(s\d+\.ts)$',r'%d/\1'%k,r) for k in range(8))+'#EXT-X-ENDLIST\n').encode(); typ='application/vnd.apple.mpegurl'
+            elif w.endswith('/set'): g[int(w.split('/')[0])]=d; time.sleep(3); b=b'{"ok":true}'; typ='application/json'
+            else:
+                k,n=w.split('/'); d=g[max(x for x in g if x<=int(k))]
+                while d=='orig': time.sleep(1)
+                b=open(D+'/%s/%s'%(d,n),'rb').read()
         elif p.endswith('index.m3u8'):
             q=re.search(r'q=h(\d+)',qs).group(1); made(q,int(float(re.search(r'start=([\d.]+)',qs).group(1))//4)); b=open(D+'/%s/index.m3u8'%q).read(); b=re.sub(r'(?m)^(s\d+\.ts)$',r'seg/%s/\1'%q,b).encode(); typ='application/vnd.apple.mpegurl'
         else:
