@@ -165,21 +165,22 @@ enum Shims {
           if(r.ok){const i=await r.json();wide=Math.max(wide,i.width||0,(i.height||0)*16/9)}}catch(e){}
       }
       // The second try (not as it is): never more than Full HD.
-      if(pick?pick>(asIs?1440:1080):!asIs||burn||stage||wide>2600)how=stage&&burn&&asIs?'h1440':'h1080'; // (the server never makes it larger than the film)
+      if(pick?pick>(asIs?1440:1080):!asIs||burn||stage||wide>2600)how=stage&&asIs&&(burn||/^(x|t|one)$/.test(stage.split('/')[2]||''))?'h1440':'h1080'; // (the server never makes it larger than the film)
       if(size[4]&&+how.slice(1)>size[4])how='h'+size[4];
       const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
-      // stage: "name/0" = a new showing ("name/0/x": not the film's own picture), "name/K/two" or "name/K/one" = the change after copy K.
+      // stage: "name/0" = a new showing ("name/0/t": on a TV; "name/0/x": there, but not the film's own picture), "name/K/two" or "name/K/one" = the change after copy K.
       // In a list of two kinds the even copies hold the film's own picture (nothing to convert), the odd ones a converted one.
       const st=stage.split('/'),own=!!stage&&asIs&&(!pick||pick>1440)&&!size[4]&&!burn&&st[2]!=='x'&&st[2]!=='one';
       let where='',orig=own?'&orig=1':'';
       if(stage){
-        if(st[1]==='0'&&(!st[2]||st[2]==='x'))where=st[0]+'/index.m3u8';
+        if(st[1]==='0'&&(!st[2]||st[2]==='x'||st[2]==='t'))where=st[0]+'/index.m3u8';
         else{let k=+st[1]+1;if(st[2]==='two'&&(k%2===0)!==own)k++;where=st[0]+'/'+k+'/set'}
       }
       const end='?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(how)+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
       let no='';
       if(!orig&&stage&&!burn)no=size[4]?'slow line':st[2]==='x'?'TV refused':st[2]==='one'?'as before':'';
-      const two2=!!stage&&!own&&asIs&&st[2]!=='x'&&/index/.test(where);
+      // (Never for a TV: it looks at the beginning of a list first, there stands the film's own picture, and it did not open the list at all.)
+      const two2=!!stage&&!own&&asIs&&st[2]!=='x'&&st[2]!=='t'&&/index/.test(where);
       if(two2)orig='&two=1';
       if(orig&&/index/.test(where)){
         // May this film go as it is? (An older server answers with the list itself.)

@@ -362,6 +362,7 @@ final class Film: NSObject {
                 let subs = s.contains("&two=1") // begun with subtitles: that is copy 1, the film's own picture can follow
                 a.begin(copies: 8, in: subs ? 1 : 0)
                 self.tvStage = (name, subs ? 1 : 0, Film.sig(s), subs || s.contains("&orig=1"))
+                if s.contains("&orig=1") { self.noPictureAt = 25 } // (nothing to convert: a TV that takes it shows it soon)
                 self.ev(s.contains("&orig=1") ? "AirPlay: the film's own picture, nothing is converted" : "AirPlay: converted by the server")
             }
             self.tvLines()
@@ -369,7 +370,7 @@ final class Film: NSObject {
             self.tell()
         }
         let later: Int? = ask.subs || !ask.burn.isEmpty ? ask.shift : nil
-        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, later, [ask.h, ask.kbps, ask.top, srcW, tvLow], ask.all, ask.burn, tvNoStage ? "" : name + "/0" + (tvNoOrig ? "/x" : ""), go)
+        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, later, [ask.h, ask.kbps, ask.top, srcW, tvLow], ask.all, ask.burn, tvNoStage ? "" : name + "/0" + (tvNoOrig ? "/x" : "/t"), go)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { go(nil) }
     }
 
@@ -463,6 +464,13 @@ final class Film: NSObject {
         tvSub = d.count > 2 ? (max(0, Int(d[0])), max(0, Int(d[1])), max(-3600, min(3600, d[2]))) : (0, 0, 0)
     }
 
+    /// Subtitles were in the picture from the start (a list with converted copies only) and are off now: the film's own picture needs
+    /// a list of its own. That is one new connection, but after it the TV gets the whole size again.
+    private var ownAgain: Bool {
+        guard tv, let st = tvStage, !st.two, !tvMade.burn.isEmpty, tvBurn.isEmpty || tvBare, !tvNoOrig, !tvNoStage, tvLow == 0, srcW < Film.tvNoOwn else { return false }
+        return asked.h == 0 || asked.h > 1440
+    }
+
     /// The TV shows what the page asks for. Another subtitle is switched on in the running film; another size or sound track needs
     /// a new address, subtitles moved in time or added to the list too: a moment later, so that several presses are one.
     private func tvLines() {
@@ -481,7 +489,7 @@ final class Film: NSObject {
             tvSound(a)
             return
         }
-        let w = DispatchWorkItem { [weak self] in if let s = self, s.tv || s.inOne, !s.tvBusy { if s.tvStage != nil { s.tvNext(s.tvAsk()) } else { s.toTv() } } }
+        let w = DispatchWorkItem { [weak self] in if let s = self, s.tv || s.inOne, !s.tvBusy { if s.tvStage != nil && !s.ownAgain { s.tvNext(s.tvAsk()) } else { s.toTv() } } }
         tvWork = w
         // (subtitles moved in time: several presses; switched off: perhaps only because another language is being picked)
         let moved = ask.shift != tvMade.shift && ((ask.subs && tvMade.subs) || (!ask.burn.isEmpty && ask.burn == tvMade.burn))
@@ -509,7 +517,7 @@ final class Film: NSObject {
         ev("AirPlay: " + why)
         let was = tvGood
         if tvMade.all { tvOneSound = true }
-        if let t = tvStage, t.two, !was, !tvNoOrig { ev("AirPlay: converted now"); tvNoOrig = true; if srcW > 2600 { Film.tvNoOwn = min(Film.tvNoOwn, srcW) }; opened = Date(); toTv(at: position(p)); return }
+        if let t = tvStage, t.two, !was, !tvNoOrig { ev("AirPlay: converted now"); tvNoOrig = true; if srcW > 2600 && t.k % 2 == 0 { Film.tvNoOwn = min(Film.tvNoOwn, srcW) }; opened = Date(); toTv(at: position(p)); return }
         if tvStage != nil && !was { ev("AirPlay: without the copies now"); tvNoStage = true; opened = Date(); toTv(at: position(p)); return }
         tvGood = false // the next try is made from scratch, with a player of its own
         if !tvMade.burn.isEmpty && !was && !tvBare { ev("AirPlay: without subtitles now"); tvBare = true; opened = Date(); toTv(at: position(p)); return }
