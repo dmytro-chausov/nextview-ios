@@ -12,5 +12,5 @@ jobs:
           (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
           sleep 2
           swiftc lab/two.swift -o two
-          echo "== HEVC 4K + H.264 480p"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st/all.m3u8 62 || true
+          echo "== HEVC 4K + H.264 480p"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st/all.m3u8 60.96 || true
           echo "== H.264 720p + 480p"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st2/all.m3u8 90.023 || true
