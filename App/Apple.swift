@@ -1,7 +1,7 @@
 import AVKit
 
-/// What Film needs of a player. Two of them: iOS' own one (Apple) for everything the server has prepared in pieces (smooth,
-/// cool, with the small window), mpv for the files iOS cannot read (MKV).
+/// What Film needs of a player. Two of them: mpv for the films of the library, iOS' own one (Apple) for AirPlay, TV channels and
+/// films cut into pieces beforehand (see Film.native).
 protocol Engine: AnyObject {
     var url: URL { get }
     var name: String { get }
@@ -205,10 +205,10 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     }
     func subtitles(_ sid: Int) {}  // (the page draws them)
     // The list for a TV may hold the film several times, one after the other: a new size, sound or subtitle is a jump into the next copy.
-    var copies = 1
+    private var copies = 1
     private(set) var copy = 0
-    /// The film is that many times in the list, and this showing begins in copy k.
-    func begin(copies n: Int, in k: Int) { copies = n; copy = k }
+    /// The film is that many times in the list.
+    func begin(copies n: Int) { copies = n }
     private var long: Double { let d = item.duration.seconds; return copies > 1 && d.isFinite && d > 0 ? d / Double(copies) : 0 }
     private var base: Double { Double(copy) * long }
     /// false: not possible now (the film is still loading)

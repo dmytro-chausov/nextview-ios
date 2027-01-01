@@ -179,9 +179,6 @@ enum Shims {
       const end='?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(how)+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
       let no='';
       if(!orig&&stage&&!burn)no=size[4]?'slow line':st[2]==='x'?'TV refused':st[2]==='one'?'as before':'';
-      // (Never for a TV: it looks at the beginning of a list first, there stands the film's own picture, and it did not open the list at all.)
-      const two2=!!stage&&!own&&asIs&&st[2]!=='x'&&st[2]!=='t'&&/index/.test(where);
-      if(two2)orig='&two=1';
       if(orig&&/index/.test(where)){
         // May this film go as it is? (An older server answers with the list itself.)
         let two=false;
@@ -207,8 +204,8 @@ enum Shims {
     }catch(e){return ''}
     """#
 
-    /// The page keeps a silent <video> as its clock while the app's player shows the film. As a real sound it fought with VLC
-    /// for the iPhone's sound: iOS stopped one of the two each time the other started, and the film stood and went by turns.
+    /// The page keeps a silent <video> as its clock while the app's player shows the film. As a real sound it fought with
+    /// the app's player for the iPhone's sound: iOS stopped one of the two each time the other started, and the film stood and went by turns.
     /// So for that silent track the <video> becomes a clock made of code: same properties and events, no sound at all.
     static let clock = #"""
     (function(){

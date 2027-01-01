@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.7.2"
+let appVersion = "0.7.3"
 /// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
 private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
