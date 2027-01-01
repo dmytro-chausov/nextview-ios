@@ -562,7 +562,8 @@ final class Film: NSObject {
 
     private func nextOpen(_ url: String, _ aid: Int) {
         guard let p = player, let a = address(url) else { return }
-        let lead = !wantPlay ? 0 : 5.0
+        // A big size takes the server about ten seconds from a 4K film: with too short a lead all of it had to begin again.
+        let lead = !wantPlay ? 0 : converted(url) ? (want.h > 1080 ? 12.0 : 7.0) : 5.0
         nextStart(a, url, aid, position(p) + lead * Double(speed), lead, misses: 0)
         ev("next: opening beside the film")
     }

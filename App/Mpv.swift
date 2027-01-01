@@ -257,7 +257,8 @@ final class Mpv: Engine {
                 let s: DispatchSemaphore? = locked { defer { hidden = nil }; return hidden }
                 s?.signal()
             case MPV_EVENT_LOG_MESSAGE:
-                if let d = e.pointee.data {
+                // (one that is being closed gets nothing any more and says so: no fault of the film)
+                if let d = e.pointee.data, !locked({ closed }) {
                     let l = d.assumingMemoryBound(to: mpv_event_log_message.self).pointee
                     MpvLog.shared.add(String(cString: l.prefix) + ": " + String(cString: l.text).trimmingCharacters(in: .whitespacesAndNewlines))
                 }
