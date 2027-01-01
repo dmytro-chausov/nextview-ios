@@ -83,7 +83,7 @@ enum Shims {
     sysvol:function(){try{return A.sysVol()}catch(e){return -1}},
     stop:function(){var d=done;done=null;cur++;try{A.stop()}catch(e){}if(d)d({position:-1});return Promise.resolve(true)},
     onState:function(fn){if(typeof fn!=='function')return function(){};fns.push(fn);return function(){var i=fns.indexOf(fn);if(i>=0)fns.splice(i,1)}},
-    rect:function(r){try{A.rect(r?JSON.stringify({x:r.x,y:r.y,w:r.w,h:r.h,iw:window.innerWidth,ih:window.innerHeight}):'')}catch(e){}}
+    rect:function(r){try{A.rect(r?JSON.stringify({x:r.x,y:r.y,w:r.w,h:r.h,iw:(document.documentElement.getBoundingClientRect().width||window.innerWidth),ih:window.innerHeight}):'')}catch(e){}}
     };})();
     """#
 

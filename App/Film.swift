@@ -44,7 +44,7 @@ final class Film: NSObject {
     private var speed: Float = 1
     private var asked = FilmSize(), pageAuto = false // the page's size (on Auto: the highest one) and whether it stands on Auto
     private var level: FilmSize?                     // on Auto: the size the app has taken for this connection
-    private var changedAt = Date(), downAt = Date.distantPast, reopened: [Date] = [], asleepAt: Date?, leftAt: Date?, ticks = 0, facts = "", tickedAt = Date(), slept = false, interrupted = false, resumeAfter = false
+    private var changedAt = Date(), downAt = Date.distantPast, reopened: [Date] = [], asleepAt: Date?, leftAt: Date?, ticks = 0, facts = "", tickedAt = Date(), slept = false, interrupted = false, resumeAfter = false, resumeBack = false
     private var want = FilmSize(), cur = FilmSize() // the size asked by the page, the size that plays
     private var sizeWork: DispatchWorkItem?
     private var toldAt = Date() // the last word about pause / play, and how often it had to be said again
@@ -291,6 +291,7 @@ final class Film: NSObject {
         signed(url, fileId, aid, start, true, nil, [0, 0, 0, 0, 0], false, "", name + "/0", go)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { go(nil) }
     }
+    private var oneAgain = 0 // the film whose list was asked for a second time
     private var oneAid = 0 // the sound track the list was asked for with
 
     // MARK: AirPlay to a TV
@@ -793,6 +794,7 @@ final class Film: NSObject {
         guard let p = player else { return }
         if wantPlay == pause { pauseSeq += 1 }
         wantPlay = !pause
+        resumeAfter = false; resumeBack = false // (the last word counts)
         toldAt = Date()
         if pause { p.pause() } else {
             if interrupted { interrupted = false; try? AVAudioSession.sharedInstance().setActive(true) }
@@ -807,12 +809,12 @@ final class Film: NSObject {
         DispatchQueue.main.async {
             guard self.player != nil else { return }
             if k == AVAudioSession.InterruptionType.began.rawValue {
-                self.interrupted = true; self.resumeAfter = self.wantPlay
-                if self.wantPlay { self.setPause(true) }
+                self.interrupted = true
+                if self.wantPlay { self.setPause(true); self.resumeAfter = true }
                 self.ev("the sound was taken by another app")
             } else if self.resumeAfter {
                 self.resumeAfter = false
-                if resume && !self.wantPlay { self.setPause(false) }
+                if resume && !self.wantPlay { self.setPause(false) } else { self.resumeBack = !self.wantPlay }
             }
             self.tell()
         }
@@ -1025,6 +1027,14 @@ final class Film: NSObject {
     @objc private func awake() {
         // No film was on: iOS may have taken the little server's socket away meanwhile, the next film gets a new one.
         graceEnd()
+        // Another app had taken the sound (a voice message, say) and did not give it back in so many words: the film goes on now.
+        if (resumeAfter || resumeBack) && player != nil && !wantPlay {
+            resumeAfter = false; resumeBack = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let s = self, s.player != nil, !s.wantPlay else { return }
+                s.setPause(false); s.ev("the film goes on"); s.tell()
+            }
+        }
         if player == nil, let l = leftAt, Date().timeIntervalSince(l) > 3 { AuthProxy.shared.restart(); AuthProxy.shared.forgetSpeed() }
         leftAt = nil
         guard let t = asleepAt else { return }
@@ -1194,8 +1204,11 @@ final class Film: NSObject {
     /// iOS' own player cannot play this list: mpv tries it.
     private func toMpv(_ why: String) {
         guard let p = player else { return }
-        ev("iOS player: " + why + (inOne ? ", the old way" : ", mpv goes on"))
-        if inOne { oneBad.insert(fileId) } else { refused.insert(curUrl) }
+        let got = AuthProxy.shared.answers(p.url)
+        if !got.isEmpty { ev("it had asked for: " + got) }
+        let again = inOne && oneAgain != fileId // (once with a new list: the server may just have been late)
+        ev("iOS player: " + why + (again ? ", once more" : inOne ? ", the old way" : ", mpv goes on"))
+        if again { oneAgain = fileId } else if inOne { oneBad.insert(fileId) } else { refused.insert(curUrl) }
         level = nil; want = wish(curUrl)
         open(curUrl, wantAid, position(p), !wantPlay)
         tell()
@@ -1288,7 +1301,9 @@ final class Film: NSObject {
         guard player != nil else { view.isHidden = true; return }
         guard placed else { view.alpha = 0.01; return } // a hidden view would keep mpv from making its picture
         let w = webWidth()
-        let k = pageW > 0 && w > 0 ? CGFloat(w) / CGFloat(pageW) : 1
+        // (Just after the phone was turned the page may still name its old width: that is the screen's other side then, not a scale.)
+        let b = hostBounds(), stale = abs(CGFloat(pageW) - b.height) < 2 && abs(b.width - b.height) > 2
+        let k = pageW > 0 && w > 0 && !stale ? CGFloat(w) / CGFloat(pageW) : 1
         view.frame = CGRect(x: CGFloat(rx) * k, y: CGFloat(ry) * k, width: CGFloat(rw) * k, height: CGFloat(rh) * k)
         view.isHidden = false
         view.alpha = 1

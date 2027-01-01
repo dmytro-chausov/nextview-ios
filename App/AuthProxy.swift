@@ -99,6 +99,17 @@ final class AuthProxy: NSObject {
         return !o.isEmpty && q.sync { !heard.contains(o) }
     }
 
+    /// What a player asked for last and what it got: for the log when it gives up. Names and numbers only, no address.
+    private var told: [String: [String]] = [:]
+    fileprivate func note(_ owner: String, _ u: URL, _ what: String) {
+        let c = u.pathComponents.suffix(2).filter { $0.count < 12 }
+        meter.lock(); defer { meter.unlock() }
+        if told.count > 12 { told.removeAll() }
+        told[owner, default: []].append(c.joined(separator: "/") + " " + what)
+        if told[owner]!.count > 8 { told[owner]!.removeFirst() }
+    }
+    func answers(_ wrapped: URL) -> String { let r = root(wrapped); meter.lock(); defer { meter.unlock() }; return (told[r] ?? []).joined(separator: ", ") }
+
     /// For the statistics: requests on their way, the longest wait for an answer, how many had to be asked again.
     func status() -> String {
         let (n, wait, r, w) = q.sync { (jobs.count, jobs.values.map { $0.waits() }.max() ?? 0, repeats, why) }
@@ -512,6 +523,7 @@ final class AuthProxy: NSObject {
                 end(); return false
             }
             status = h.statusCode
+            proxy.note(entry.owner, entry.url, "\(status)" + (h.expectedContentLength >= 0 ? " \(h.expectedContentLength)" : ""))
             type = h.value(forHTTPHeaderField: "Content-Type") ?? ""
             let mine = status >= 400 && proxy.ours(entry.url)
             if mine && (status == 401 || status == 403) {

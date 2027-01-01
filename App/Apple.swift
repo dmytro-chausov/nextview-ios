@@ -136,7 +136,8 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         if gone || over != nil { return }
         if item.status == .failed {
             let e = item.error as NSError?
-            finish(.error, (e.map { "\($0.localizedDescription) (\($0.code))" } ?? "cannot play") + (item.errorLog()?.events.last?.errorComment.map { ", " + $0 } ?? ""))
+            let deep = (e?.userInfo[NSUnderlyingErrorKey] as? NSError).map { " < \($0.domain) \($0.code)" } ?? ""
+            finish(.error, (e.map { "\($0.localizedDescription) (\($0.code))" } ?? "cannot play") + deep + (errors().isEmpty ? "" : ", " + errors().suffix(3).joined(separator: " | ")))
             return
         }
         guard item.status == .readyToPlay, !placed else { return }
