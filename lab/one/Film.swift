@@ -1288,7 +1288,9 @@ final class Film: NSObject {
         guard player != nil else { view.isHidden = true; return }
         guard placed else { view.alpha = 0.01; return } // a hidden view would keep mpv from making its picture
         let w = webWidth()
-        let k = pageW > 0 && w > 0 ? CGFloat(w) / CGFloat(pageW) : 1
+        // (Just after the phone was turned the page may still name its old width: that is the screen's other side then, not a scale.)
+        let b = hostBounds(), stale = abs(CGFloat(pageW) - b.height) < 2 && abs(b.width - b.height) > 2
+        let k = pageW > 0 && w > 0 && !stale ? CGFloat(w) / CGFloat(pageW) : 1
         view.frame = CGRect(x: CGFloat(rx) * k, y: CGFloat(ry) * k, width: CGFloat(rw) * k, height: CGFloat(rh) * k)
         view.isHidden = false
         view.alpha = 1

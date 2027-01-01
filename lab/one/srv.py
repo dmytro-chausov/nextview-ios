@@ -8,7 +8,13 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def do_GET(self):
         p,_,q=self.path.partition('?'); t='video/mp4'; code=200
-        if p.endswith('index.m3u8'):
+        G=D+'/../long/'
+        if 'film=long' in q: b=open(G+'all.m3u8','rb').read(); t='application/vnd.apple.mpegurl'
+        elif '/LONG/' in p and not p.endswith('/set'):
+            f=G+p.rsplit('/',1)[1]
+            if os.path.exists(f) and '/0/' in p: b=open(f,'rb').read()
+            else: code=404; b=b''
+        elif p.endswith('index.m3u8'):
             at=float(re.search(r'start=([\d.]+)',q).group(1))+(one if 'two=1' in q else 0); b=L.replace('#EXTM3U\n','#EXTM3U\n#EXT-X-START:TIME-OFFSET=%.2f,PRECISE=YES\n'%at if at>1 else '#EXTM3U\n',1).encode(); t='application/vnd.apple.mpegurl'
         elif p.endswith('/set'): time.sleep(0.8); b=b'{"ok":true}'; t='application/json'
         else:

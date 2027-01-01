@@ -4,7 +4,7 @@ setbuf(stdout, nil)
 let H = "http://127.0.0.1:8009/apps/nextview/api/cast/", T0 = Date()
 func say(_ s: String) { print(String(format: "APP %5.1f ", Date().timeIntervalSince(T0)) + s) }
 class D: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?; let film = Film(); var last = "", no = false, evs = 0
+    var window: UIWindow?; let film = Film(); var last = "", no = false, long = false, evs = 0
     func nap(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
     func val(_ k: String) -> String { guard let r = last.range(of: k + ":") else { return "?" }; return String(last[r.upperBound...].prefix { $0 != "," }) }
     func look(_ n: String) { say("   \(n): pos \(val("position").prefix(6)) size \(val("width"))x\(val("height")) paused \(val("paused")) seeking \(val("seeking")) seen \(val("seen"))") }
@@ -24,6 +24,7 @@ class D: UIResponder, UIApplicationDelegate {
             var w = st[0] + "/index.m3u8", x = own ? "&orig=1" : "&two=1"
             if st.count > 2 { var k = Int(st[1])! + 1; if (k % 2 == 0) != own { k += 1 }; w = st[0] + "/\(k)/set"; x = own ? "&orig=1" : "" }
             if no { x = "&why=index" }
+            if self?.long ?? false { done(H + "stage/LONG/\(st[0])/index.m3u8?film=long&orig=1"); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { done(H + "stage/T/" + w + String(format: "?start=%.2f", at) + "&q=\(own ? "h1080" : "h480")&audio=\(aid - 1)" + x) }
         }
         film.rect("{\"x\":0,\"y\":200,\"w\":\(vc.view.bounds.width),\"h\":\(vc.view.bounds.width * 9 / 16),\"iw\":\(vc.view.bounds.width)}")
@@ -38,6 +39,9 @@ class D: UIResponder, UIApplicationDelegate {
             say("pause, smaller, play"); film.command(["set_property", "pause", true]); await nap(0.5); play("hls/T/index.m3u8?q=h480", Double(val("position")) ?? 0, paused: true); await nap(3); look("paused"); film.command(["set_property", "pause", false]); await nap(2); look("runs")
             say("all copies used: Original"); play("file/T", Double(val("position")) ?? 0); await watch("new list", "2160"); await nap(2); look("runs")
             say("begins smaller"); film.stop(); await nap(1); play("hls/T/index.m3u8?q=h480", 5); await watch("first picture", "480"); await nap(2); play("file/T", Double(val("position")) ?? 0); await watch("to Original", "2160"); await nap(1); look("runs")
+            say("film of 2 h 25 from 4465 s"); film.stop(); long = true; play("file/T", 4465.5); await watch("first picture", "2160"); await nap(4); look("runs")
+            if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1600))) }
+            long = false; film.stop(); await nap(1); play("file/T", 8); await nap(3)
             say("subtitle made of pictures"); film.command(["set_property", "sid", 1]); await nap(1)
             say("a film without an index"); film.stop(); no = true; play("file/T", 5); await nap(2)
             if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1200))) }
