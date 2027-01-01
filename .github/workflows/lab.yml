@@ -11,4 +11,4 @@ jobs:
       - run: |
           (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
           sleep 2; swiftc lab/two.swift -o two
-          for i in bad/srv-v bad/m new/srv-v new/m; do echo "APP == $i"; perl -e 'alarm 25; exec @ARGV' ./two http://127.0.0.1:8009/hv/$i.m3u8 24 here || true; done
+          perl -e 'alarm 30; exec @ARGV' ./two http://127.0.0.1:8009/mix/l.m3u8 24 own || true
