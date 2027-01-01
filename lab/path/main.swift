@@ -10,7 +10,7 @@ class D: UIResponder, UIApplicationDelegate {
     func val(_ k: String) -> String { guard let r = last.range(of: k + ":") else { return "?" }; return String(last[r.upperBound...].prefix { $0 != "," }) }
     var pos: Double { Double(val("position")) ?? 0 }
     var ahead: Double { (Double(val("buffered")) ?? 0) - pos }
-    var speed: String { last.range(of: "[0-9.]+ Mbit/s, [0-9]+ s ahead", options: .regularExpression).map { String(last[$0]) } ?? "no speed yet" }
+    var speed: String { last.range(of: "[0-9.]+ Mbit.{1,3}s, [0-9]+ s ahead", options: .regularExpression).map { String(last[$0]) } ?? "no speed yet" }
     func check(_ ok: Bool, _ s: String) { say((ok ? "OK   " : "FAIL ") + s); if !ok { bad += 1 } }
     func play(_ size: String) {
         q = size

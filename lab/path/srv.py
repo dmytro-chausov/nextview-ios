@@ -2,13 +2,14 @@
 import sys,http.server,re,time,os,threading
 D=os.path.join(os.path.dirname(os.path.abspath(__file__)),'st'); T0=time.time()
 NULL=b'\x47\x1f\xff\x10'+b'\xff'*184; BYTES={'1440':6000000,'480':900000}; RATE={'1440':1.3,'480':5}
-line=threading.Lock(); busy=[0.0,0.0] # last byte at, going since
+line=threading.Lock(); busy=[0.0,0.0] # the line is taken until, going since
 def pace(n):
     with line:
         now=time.time()
-        if now-busy[0]>0.3: busy[1]=now
-        t=now-busy[1]; k=(3 if t<0.35 else 12 if t<0.7 else 31)*1e6/8
-        time.sleep(n/k); busy[0]=time.time()
+        if now-busy[0]>0.3: busy[0]=busy[1]=now
+        t=busy[0]-busy[1]; k=(3 if t<0.35 else 12 if t<0.7 else 31)*1e6/8
+        busy[0]=max(busy[0],now-0.2)+n/k; w=busy[0]-now
+    if w>0: time.sleep(w)
 NEW=len(sys.argv)>1; lock=threading.Lock(); S={}
 def made(q,n):
     with lock:
