@@ -145,7 +145,7 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         if let l = soundLater { soundLater = nil; sound(l.0, l.1) }
         // A jump may have been asked for while it was opening.
         let to = target ?? start
-        if av.allowsExternalPlayback && to > 1 {
+        if av.allowsExternalPlayback && (to > 1 || copy > 0) {
             // On a TV it starts only when the place is reached (or after three seconds, whatever the TV says).
             holds = true
             seek(to) { [weak self] in self?.letGo() }
@@ -206,6 +206,8 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     // The list for a TV may hold the film several times, one after the other: a new size, sound or subtitle is a jump into the next copy.
     var copies = 1
     private(set) var copy = 0
+    /// The film is that many times in the list, and this showing begins in copy k.
+    func begin(copies n: Int, in k: Int) { copies = n; copy = k }
     private var long: Double { let d = item.duration.seconds; return copies > 1 && d.isFinite && d > 0 ? d / Double(copies) : 0 }
     private var base: Double { Double(copy) * long }
     /// false: not possible now (the film is still loading)

@@ -299,8 +299,9 @@ final class Film: NSObject {
             self.tvWas = ""; self.tvStood = nil; self.tvErrs = 0; self.tvSaid = Date()
             self.open(url, self.wantAid, at, !self.wantPlay, onTv: u)
             if s.contains("/cast/stage/"), let a = self.player as? Apple {
-                a.copies = 8
-                self.tvStage = (name, 0, Film.sig(s), s.contains("&orig=1"))
+                let subs = s.contains("&two=1") // begun with subtitles: that is copy 1, the film's own picture can follow
+                a.begin(copies: 8, in: subs ? 1 : 0)
+                self.tvStage = (name, subs ? 1 : 0, Film.sig(s), subs || s.contains("&orig=1"))
                 self.ev(s.contains("&orig=1") ? "AirPlay: the film's own picture, nothing is converted" : "AirPlay: converted by the server")
             }
             self.tvLines()
@@ -516,13 +517,15 @@ final class Film: NSObject {
         if still > 1.5 && tvStood == nil { tvStood = Date().addingTimeInterval(-still); tvSay("the film stands · " + a.tvFacts()) }
         // On Auto a TV that stands gets a smaller size (its list has one size at a time).
         if still > 1 { tvCalm = Date() }
-        if still > 6 && tvStage != nil && !tvBusy && pageAuto && tvLow != 480 && Date().timeIntervalSince(tvLowAt) > 30 {
-            tvLowAt = Date(); tvLow = tvLow == 0 ? (tvStage?.two == true && srcW > 2000 ? 1080 : 720) : tvLow == 1080 ? 720 : 480
+        // ("Original" with subtitles is converted too: there it may get smaller as well, rather than stand)
+        let mayLower = pageAuto || (asked.h == 0 && !tvMade.burn.isEmpty)
+        if still > 6 && tvStage != nil && !tvBusy && mayLower && tvLow != 480 && Date().timeIntervalSince(tvLowAt) > 30 {
+            tvLowAt = Date(); tvLow = tvLow == 0 ? (tvStage?.two == true && (srcW > 2000 || !tvMade.burn.isEmpty) ? 1080 : 720) : tvLow == 1080 ? 720 : 480
             ev("AirPlay: the line is slow, \(tvLow)p now")
             tvNext(tvAsk())
         }
         // Calm for minutes, with plenty loaded: the full size gets another try (twice in a film at most, every change costs a copy of the list).
-        if tvLow > 0, let st = tvStage, st.k < 5, !tvBusy, pageAuto, tvUps < 2, wantPlay, seen,
+        if tvLow > 0, let st = tvStage, st.k < 5, !tvBusy, mayLower, tvUps < 2, wantPlay, seen,
            Date().timeIntervalSince(tvCalm) > 150, Date().timeIntervalSince(tvLowAt) > 150, a.loadedTo - a.position > 25 {
             tvUps += 1; tvLow = 0; tvCalm = Date()
             ev("AirPlay: the line is calm, the full size again")
