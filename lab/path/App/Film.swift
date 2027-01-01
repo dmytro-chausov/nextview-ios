@@ -348,9 +348,9 @@ final class Film: NSObject {
             if sig == st.sig { me.tvMade = ask; me.tvBusy = false; me.tvLines(); return } // (the same in other words)
             // A place a little ahead: the TV goes over when the film gets there, and by then the server has made more than one piece.
             let runs = me.wantPlay && me.seen && me.stands(p) < 1
-            let at = me.position(p) + (runs ? min(16, max(9, me.tvTook + 6)) : 0)
-            // After a jump iOS asks for the piece before that place first: the server begins there, else it would have to begin twice.
-            c.queryItems = c.queryItems?.map { $0.name == "start" ? URLQueryItem(name: "start", value: String(format: "%.2f", max(0, at - 5))) : $0 }
+            let at = me.position(p) + (runs ? min(18, max(10, me.tvTook + 7)) : 0)
+            // After a jump iOS asks for one or two pieces before that place first: the server begins there, else it would have to begin twice.
+            c.queryItems = c.queryItems?.map { $0.name == "start" ? URLQueryItem(name: "start", value: String(format: "%.2f", max(0, at - 8.05))) : $0 }
             guard let u = c.url else { miss("bad address"); return }
             var r = URLRequest(url: u, timeoutInterval: 30)
             r.httpShouldHandleCookies = false
@@ -379,7 +379,7 @@ final class Film: NSObject {
     private func tvLeap(_ p: Apple, _ at: Double, _ still: @escaping () -> Bool, _ go: @escaping () -> Void) {
         guard still() else { return }
         let left = at - position(p)
-        if left < 0.15 || left > 17 || !wantPlay || stands(p) > 1 { go(); return }
+        if left < 0.15 || left > 19 || !wantPlay || stands(p) > 1 { go(); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + min(0.25, left)) { [weak self] in self?.tvLeap(p, at, still, go) }
     }
 
