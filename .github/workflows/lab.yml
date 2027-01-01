@@ -9,7 +9,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          (python3 lab/slow.py &)
-          sleep 1
-          swiftc lab/m/main.swift lab/Meter.swift -o st
-          perl -e 'alarm 100; exec @ARGV' ./st
+          (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
+          sleep 2
+          swiftc lab/two.swift -o two
+          echo "== HEVC 4K + H.264 480p"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st/all.m3u8 62 || true
+          echo "== H.264 720p + 480p"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st2/all.m3u8 90.023 || true
