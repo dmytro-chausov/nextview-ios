@@ -180,6 +180,9 @@ final class AuthProxy: NSObject {
     /// After a longer sleep of the app iOS may have taken the socket away without a word: a new one for the next film.
     func restart() { listener?.cancel(); listener = nil; port = 0 }
 
+    /// The server makes it while the film plays: it may take its time.
+    fileprivate static func made(_ u: URL) -> Bool { u.path.contains("/hls/") || u.path.contains("/cast/stage/") }
+
     // MARK: connections
 
     private func accept(_ c: NWConnection) {
@@ -204,7 +207,13 @@ final class AuthProxy: NSObject {
         let parts = (lines.first ?? "").split(separator: " ")
         guard parts.count >= 2, parts[0] == "GET" || parts[0] == "HEAD" else { fail(c, 405); return }
         let comps = parts[1].split(separator: "/", omittingEmptySubsequences: true)
-        guard comps.count >= 2, comps[0] == "u", let entry = map[String(comps[1])] else { fail(c, 404); return }
+        guard comps.count >= 2, comps[0] == "u", var entry = map[String(comps[1])] else { fail(c, 404); return }
+        if entry.url.path.contains("/cast/stage/") && entry.url.absoluteString.hasSuffix("/") {
+            // The folder of a list with thousands of pieces: what is asked for stands behind its number.
+            let rest = comps.dropFirst(2).map(String.init).joined(separator: "/")
+            guard rest.range(of: "^[0-9]/(s[0-9]{5}\\.(ts|m4s)|init\\.mp4)$", options: .regularExpression) != nil, let u = URL(string: entry.url.absoluteString + rest) else { fail(c, 404); return }
+            entry = Entry(url: u, size: nil, aid: 0, sounds: false, root: entry.root, budget: 0, until: rest.hasSuffix("init.mp4") ? 0 : 1, owner: entry.owner)
+        }
         heard.insert(entry.owner)
         let url = entry.url
         var range: String?
@@ -246,6 +255,16 @@ final class AuthProxy: NSObject {
             let all = AuthProxy.levels(text)
             text = AuthProxy.only(z, of: text, budget: budget)
             if let c = AuthProxy.levels(text).first, !root.isEmpty { q.sync { ladders[root] = Ladder(all: all, chosen: c) } }
+        }
+        if base.path.contains("/cast/stage/"), let dir = URL(string: "./", relativeTo: base)?.absoluteURL, var c = URLComponents(url: dir, resolvingAgainstBaseURL: false) {
+            // Thousands of pieces, several times over: one entry for their folder, not one for each.
+            c.query = nil
+            let to = wrap(c.url ?? dir, root: root, owner: owner).deletingLastPathComponent().absoluteString
+            let out = text.components(separatedBy: "\n").map { l -> String in
+                if l.hasPrefix("#EXT-X-MAP:") { return l.replacingOccurrences(of: "URI=\"", with: "URI=\"" + to) }
+                return l.isEmpty || l.hasPrefix("#") ? l : to + l
+            }
+            return Data(out.joined(separator: "\n").utf8)
         }
         var ends: [Double] = []
         text = sounds ? AuthProxy.allSounds(aid, of: text) : AuthProxy.onlySound(aid, of: text)
@@ -401,7 +420,7 @@ final class AuthProxy: NSObject {
         func running() -> Double? {
             locked {
                 if wasHeld { return nil }
-                guard let f = first else { return entry.until > 0 && Date().timeIntervalSince(asked) > 3 && !entry.url.path.contains("/hls/") ? 0 : nil }
+                guard let f = first else { return entry.until > 0 && Date().timeIntervalSince(asked) > 3 && !AuthProxy.made(entry.url) ? 0 : nil }
                 return Date().timeIntervalSince(last) > 2 ? Double(bytes) * 8 / 1000 / Date().timeIntervalSince(f) : nil
             }
         }
@@ -444,7 +463,7 @@ final class AuthProxy: NSObject {
                 guard let self = self, !self.done else { return }
                 let (ans, idle, held) = self.locked { (self.answered, Date().timeIntervalSince(self.last), self.held) }
                 // A size the server makes while the film plays may take its time; everything else is ready there.
-                let slow = self.entry.url.path.contains("/hls/")
+                let slow = AuthProxy.made(self.entry.url)
                 if !ans { if Date().timeIntervalSince(self.askedAt) > (slow ? 25 : 5 + 3 * Double(self.tries)) { self.again("no answer") } }
                 else if !held && idle > (slow ? 15 : 8) { self.again("stopped") }
                 self.look()
