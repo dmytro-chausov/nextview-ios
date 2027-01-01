@@ -216,8 +216,15 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         guard placed, !gone, over == nil, k > copy, k < copies, long > 0 else { return false }
         let at = position
         copy = k
-        seek(at)
+        let t = Date()
+        seek(at) { [weak self] in self?.goOn(k, t) }
         return true
+    }
+    /// The new copy is made while it is played, so iOS measures a slow line and waits long before it goes on: a few seconds are enough.
+    private func goOn(_ k: Int, _ since: Date) {
+        guard !gone, over == nil, copy == k, target == nil, !paused, av.timeControlStatus != .playing, Date().timeIntervalSince(since) < 20 else { return }
+        if loadedTo - position >= 2.5 { av.playImmediately(atRate: Float(speed)); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.goOn(k, since) }
     }
     /// The end of the film inside such a list: iOS would go on with the next copy.
     func copyEnds() -> Bool {
