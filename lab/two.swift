@@ -1,9 +1,10 @@
 import AVFoundation
 // A list of two kinds: even copies = the film's own picture cut at its keyframes, odd ones = a smaller H.264 one. A change is a jump.
 setbuf(stdout, nil)
+let here = CommandLine.arguments.last == "here"
 let u = CommandLine.arguments[1], D = Double(CommandLine.arguments[2])!
 let it = AVPlayerItem(url: URL(string: u)!)
-it.seek(to: CMTime(seconds: CommandLine.arguments.last == "quit" ? 8 : (CommandLine.arguments.count > 3 ? 0 : D) + 30, preferredTimescale: 1000), completionHandler: nil)
+if !here { it.seek(to: CMTime(seconds: CommandLine.arguments.last == "quit" ? 8 : (CommandLine.arguments.count > 3 ? 0 : D) + 30, preferredTimescale: 1000), completionHandler: nil) }
 let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]); it.add(out)
 let P = AVPlayer(playerItem: it); P.isMuted = true; P.play()
 var asked = Date(), last = "", frames = 0
@@ -18,6 +19,6 @@ Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
     }
     if it.status == .failed { print("APP failed", it.error!); exit(1) }
 }
-for (t, k) in CommandLine.arguments.last == "quit" ? [] : CommandLine.arguments.count > 3 ? [(6.0, 1.0), (11.0, 2.0)] : [(6.0, 2.0), (11.0, 3.0)] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { jump(k) } }
-DispatchQueue.main.asyncAfter(deadline: .now() + (CommandLine.arguments.last == "quit" ? 9 : 16)) { print("APP end at", P.currentTime().seconds, P.rate, P.timeControlStatus.rawValue, "frames", frames); for e in it.errorLog()?.events ?? [] { print("APP log", e.errorStatusCode, e.errorComment ?? "") }; exit(0) }
+for (t, k) in here || CommandLine.arguments.last == "quit" ? [] : CommandLine.arguments.count > 3 ? [(6.0, 1.0), (11.0, 2.0)] : [(6.0, 2.0), (11.0, 3.0)] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { jump(k) } }
+DispatchQueue.main.asyncAfter(deadline: .now() + (here || CommandLine.arguments.last == "quit" ? 9 : 16)) { print("APP end at", P.currentTime().seconds, P.rate, P.timeControlStatus.rawValue, "frames", frames); for e in it.errorLog()?.events ?? [] { print("APP log", e.errorStatusCode, e.errorComment ?? "") }; exit(0) }
 RunLoop.main.run()
