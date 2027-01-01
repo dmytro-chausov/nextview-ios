@@ -177,13 +177,15 @@ enum Shims {
         else{let k=+st[1]+1;if(st[2]==='two'&&(k%2===0)!==own)k++;where=st[0]+'/'+k+'/set'}
       }
       const end='?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(how)+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
+      let no='';
+      if(!orig&&stage&&!burn)no=size[4]?'slow line':st[2]==='x'?'TV refused':st[2]==='one'?'as before':'';
       if(orig&&/index/.test(where)){
         // May this film go as it is? (An older server answers with the list itself.)
         let two=false;
-        try{const r=await fetch(to+'stage/'+tok+'/'+where+end+orig+'&look=1',{credentials:'same-origin'});two=r.ok&&/json/.test(r.headers.get('content-type')||'')&&(await r.json()).two===true}catch(e){}
+        try{const r=await fetch(to+'stage/'+tok+'/'+where+end+orig+'&look=1',{credentials:'same-origin'});if(r.ok&&/json/.test(r.headers.get('content-type')||'')){const j=await r.json();two=j.two===true;no=j.why||''}}catch(e){}
         if(!two)orig='';
       }
-      if(stage)return to+'stage/'+tok+'/'+where+end+orig;
+      if(stage)return to+'stage/'+tok+'/'+where+end+orig+(no?'&why='+encodeURIComponent(no):'');
       return to+'hls/'+tok+'/index.m3u8'+end;
     }catch(e){return ''}
     """#

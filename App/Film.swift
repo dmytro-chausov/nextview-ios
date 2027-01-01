@@ -503,7 +503,7 @@ final class Film: NSObject {
     private func tvKind(_ u: URL) -> String {
         let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let kind = u.pathComponents.drop { $0 != "cast" }.dropFirst().first ?? "other"
-        let names: Set<String> = ["q", "only", "max", "a", "audio", "all", "num", "caps", "no", "subs", "burn", "so"]
+        let names: Set<String> = ["q", "only", "max", "a", "audio", "all", "num", "caps", "no", "subs", "burn", "so", "orig", "why"]
         let parts: [String] = q.filter { names.contains($0.name) }.map { "\($0.name)=\($0.value ?? "")" }
         return "\(kind) \(parts.joined(separator: " ")) (phone showed \(srcW) wide)"
     }
@@ -811,6 +811,14 @@ final class Film: NSObject {
         if pageAuto == on { return }
         pageAuto = on
         if !on { level = nil; steer = false }
+        // "Original" by hand with the film on the TV: what a slow line or a refusal had changed is forgotten, the film itself gets another try.
+        if !on && tv && (asked.h == 0 || asked.h > 1440) && (tvLow > 0 || tvNoOrig || tvNoStage) {
+            tvLow = 0; tvNoOrig = false; tvNoStage = false; Film.tvNoOwn = .max
+            ev("AirPlay: Original picked, the film's own picture again")
+            tvWork?.cancel(); tvWork = nil
+            if let st = tvStage, st.two, !tvBusy { tvNext(tvAsk()) } else { tvBusy = false; toTv() }
+            return
+        }
         if player != nil { resize() }
     }
 
