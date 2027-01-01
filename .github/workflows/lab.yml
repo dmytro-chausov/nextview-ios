@@ -3,12 +3,12 @@ on: { push: { branches: [lab-lists] } }
 permissions: { contents: read }
 jobs:
   list:
-    strategy: { fail-fast: false, matrix: { os: [macos-26] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: |
           (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
-          sleep 2; swiftc lab/two.swift -o two
+          sleep 2; swiftc lab/two.swift -o two; swiftc lab/sets/desc.swift -o desc && ./desc
           for f in smix a_sdr_pure b_sdr_mix_hevc c_sdr_mix_both d_hdr_pure e_hdr_mix_hevc f_hdr_mix_both; do echo "APP == $f"; perl -e 'alarm 30; exec @ARGV' ./two http://127.0.0.1:8009/st/$f.m3u8 62 own || true; done
