@@ -1,42 +1,13 @@
-name: NextView
-options:
-  bundleIdPrefix: app.nextview
-  deploymentTarget: { iOS: "16.0" }
-packages:
-  MPVKit: { url: https://github.com/mpvkit/MPVKit, exactVersion: 1.1.1 }
+name: Lab
+options: { bundleIdPrefix: lab, deploymentTarget: { iOS: "16.0" } }
+packages: { MPVKit: { url: https://github.com/mpvkit/MPVKit, exactVersion: 1.1.1 } }
 targets:
-  NextView:
+  Lab:
     type: application
     platform: iOS
-    sources:
-      - App
-    dependencies:
-      - package: MPVKit
-        product: MPVKit
+    sources: [lab/path/Src, lab/path/main.swift]
+    dependencies: [ { package: MPVKit, product: MPVKit } ]
     info:
-      path: App/Info.plist
-      properties:
-        CFBundleDisplayName: NextView
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UILaunchScreen: { UIColorName: Launch }
-        UIRequiresFullScreen: false
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UIBackgroundModes: [audio]
-        ITSAppUsesNonExemptEncryption: false
-        NSLocalNetworkUsageDescription: "NextView connects to your own server, which may be in your home network."
-        NSMicrophoneUsageDescription: "The microphone is used for voice chat in watch-together rooms."
-        NSCameraUsageDescription: "The camera is used for video in watch-together rooms."
-        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.nextview.ios
-        PRODUCT_NAME: NextView
-        MARKETING_VERSION: "0.6.0"
-        CURRENT_PROJECT_VERSION: "1"
-        TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_VERSION: "5.0"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ENABLE_USER_SCRIPT_SANDBOXING: false
-        ARCHS: arm64
+      path: lab/path/Info.plist
+      properties: { UILaunchScreen: {}, UIBackgroundModes: [audio], NSAppTransportSecurity: { NSAllowsArbitraryLoads: true } }
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: lab.path, SWIFT_VERSION: "5.0", ARCHS: arm64 } }
