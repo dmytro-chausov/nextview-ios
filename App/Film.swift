@@ -72,7 +72,8 @@ final class Film: NSObject {
     private var tvMade = TvAsk(), tvWork: DispatchWorkItem? // what the TV's address was made with; a change on its way
     private var tvAt = 0.0
     // The film several times in one list: every change is a jump of the running player, so the TV stays connected (server 0.0.96).
-    private var tvStage: (id: String, k: Int, sig: String)?, tvNoStage = false, tvBusy = false, tvLow = 0, tvLowAt = Date.distantPast
+    private var tvStage: (id: String, k: Int, sig: String, two: Bool)?, tvNoStage = false, tvNoOrig = false, tvUps = 0, tvCalm = Date(), tvBusy = false, tvLow = 0, tvLowAt = Date.distantPast
+    private static var tvNoOwn = Int.max // pictures this wide were refused by the TV as they are: not tried again until the app is opened anew
     private var srcW = 0 // the widest picture of this film the phone showed: 4K goes to the TV smaller
     private var tvKeep: Apple.Kept?                         // the player that is connected to the TV, between two streams
     private var art: MPMediaItemArtwork?, artOf = ""
@@ -127,7 +128,7 @@ final class Film: NSObject {
         playId = (o["id"] as? NSNumber)?.intValue ?? 0
         title = (o["title"] as? String) ?? title
         let film = (o["fileId"] as? NSNumber)?.intValue ?? 0
-        if film != fileId { tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvLow = 0 } // (what a TV refused was the film before)
+        if film != fileId { tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0 } // (what a TV refused was the film before)
         fileId = film
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         setTvSub(o["tvsub"] as? [Any] ?? [])
@@ -258,7 +259,7 @@ final class Film: NSObject {
         routeGone = nil
         if on == tvRoute { return }
         if !on || player == nil { tvSay(on ? "AirPlay is on, no film" : "AirPlay is off, the sound goes to: " + AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ", ")) }
-        tvRoute = on; tvNoStage = false; tvLow = 0; tvBad = false; tvPlain = false; tvBare = false; tvGood = false; tvGoodAt = nil
+        tvRoute = on; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0; tvBad = false; tvPlain = false; tvBare = false; tvGood = false; tvGoodAt = nil
         guard let p = player else {
             if !on && !curUrl.isEmpty { open(curUrl, wantAid, tvAt, !wantPlay); tell() } // (it was on its way to the TV)
             return
@@ -275,6 +276,7 @@ final class Film: NSObject {
         tvNo += 1
         let no = tvNo, url = curUrl
         if !tv, let p = player { srcW = max(srcW, Int(p.size.width)) }
+        if srcW >= Film.tvNoOwn { tvNoOrig = true }
         let asIs = !tvPlain, ask = tvAsk(new: true)
         let name = String(UUID().uuidString.lowercased().filter { $0 != "-" }.prefix(16))
         var answered = false
@@ -298,28 +300,29 @@ final class Film: NSObject {
             self.open(url, self.wantAid, at, !self.wantPlay, onTv: u)
             if s.contains("/cast/stage/"), let a = self.player as? Apple {
                 a.copies = 8
-                self.tvStage = (name, 0, Film.sig(s))
+                self.tvStage = (name, 0, Film.sig(s), s.contains("&orig=1"))
+                self.ev(s.contains("&orig=1") ? "AirPlay: the film's own picture, nothing is converted" : "AirPlay: converted by the server")
             }
             self.tvLines()
             if made.all, let a = self.player as? Apple { self.tvSound(a) }
             self.tell()
         }
         let later: Int? = ask.subs || !ask.burn.isEmpty ? ask.shift : nil
-        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, later, [ask.h, ask.kbps, ask.top, srcW, tvLow], ask.all, ask.burn, tvNoStage ? "" : name + "/0", go)
+        signed(url, fileId, wantAid, start ?? player.map { position($0) } ?? 0, asIs, later, [ask.h, ask.kbps, ask.top, srcW, tvLow], ask.all, ask.burn, tvNoStage ? "" : name + "/0" + (tvNoOrig ? "/x" : ""), go)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { go(nil) }
     }
 
     /// What an address asks for, without its place in the film and its copy.
     private static func sig(_ s: String) -> String {
         let q = URLComponents(string: s)?.queryItems ?? []
-        return q.filter { ["q", "audio", "burn", "so"].contains($0.name) }.map { $0.name + "=" + ($0.value ?? "") }.sorted().joined(separator: "&")
+        return q.filter { ["q", "audio", "burn", "so", "orig"].contains($0.name) }.map { $0.name + "=" + ($0.value ?? "") }.sorted().joined(separator: "&")
     }
 
     /// The next copy of the film in the list is made the way it is asked for now; when its first piece is ready the player jumps there.
     private func tvNext(_ ask: TvAsk) {
         guard let st = tvStage, let p = player as? Apple, st.k < 7 else { toTv(); return }
         tvBusy = true
-        let k = st.k + 1, t0 = Date()
+        let t0 = Date()
         let still: () -> Bool = { [weak self] in self?.tvStage?.id == st.id && self?.player === p }
         let miss: (String) -> Void = { [weak self] why in
             guard let s = self, still() else { return }
@@ -328,9 +331,10 @@ final class Film: NSObject {
             s.toTv()
         }
         let later: Int? = ask.burn.isEmpty ? nil : ask.shift
-        signed(curUrl, fileId, wantAid, position(p), true, later, [ask.h, ask.kbps, ask.top, srcW, tvLow], false, ask.burn, st.id + "/\(k)") { [weak self] s in
+        signed(curUrl, fileId, wantAid, position(p), true, later, [ask.h, ask.kbps, ask.top, srcW, tvLow], false, ask.burn, st.id + "/\(st.k)/" + (st.two ? "two" : "one")) { [weak self] s in
             guard let me = self, still() else { return }
-            guard let s = s, s.contains("/set?"), var c = URLComponents(string: s) else { miss("no address"); return }
+            guard let s = s, s.contains("/set?"), var c = URLComponents(string: s), let k = Int(c.path.split(separator: "/").dropLast().last ?? "") else { miss("no address"); return }
+            if k > 7 { miss("all copies used"); return }
             let sig = Film.sig(s)
             if sig == st.sig { me.tvMade = ask; me.tvBusy = false; me.tvLines(); return } // (the same in other words)
             // The place where the film will be when the copy is ready.
@@ -346,7 +350,8 @@ final class Film: NSObject {
                     guard code == 200 else { miss(code > 0 ? "\(code)" : e?.localizedDescription ?? "no answer"); return }
                     guard p.jump(to: k) else { miss("the film is still loading"); return }
                     me.tvBusy = false
-                    me.tvStage = (st.id, k, sig)
+                    me.tvStage = (st.id, k, sig, st.two)
+                    me.tvCalm = Date()
                     me.tvMade = ask
                     me.ev(String(format: "AirPlay: copy %d after %.1f s: ", k, Date().timeIntervalSince(t0)) + sig)
                     me.tvLines() // (something else may have been asked for meanwhile)
@@ -441,6 +446,7 @@ final class Film: NSObject {
         ev("AirPlay: " + why)
         let was = tvGood
         if tvMade.all { tvOneSound = true }
+        if let t = tvStage, t.two, !was, !tvNoOrig { ev("AirPlay: converted now"); tvNoOrig = true; if srcW > 2600 { Film.tvNoOwn = min(Film.tvNoOwn, srcW) }; opened = Date(); toTv(at: position(p)); return }
         if tvStage != nil && !was { ev("AirPlay: without the copies now"); tvNoStage = true; opened = Date(); toTv(at: position(p)); return }
         tvGood = false // the next try is made from scratch, with a player of its own
         if !tvMade.burn.isEmpty && !was && !tvBare { ev("AirPlay: without subtitles now"); tvBare = true; opened = Date(); toTv(at: position(p)); return }
@@ -509,9 +515,17 @@ final class Film: NSObject {
         let still = stands(a)
         if still > 1.5 && tvStood == nil { tvStood = Date().addingTimeInterval(-still); tvSay("the film stands · " + a.tvFacts()) }
         // On Auto a TV that stands gets a smaller size (its list has one size at a time).
+        if still > 1 { tvCalm = Date() }
         if still > 6 && tvStage != nil && !tvBusy && pageAuto && tvLow != 480 && Date().timeIntervalSince(tvLowAt) > 30 {
-            tvLowAt = Date(); tvLow = tvLow == 0 ? 720 : 480
+            tvLowAt = Date(); tvLow = tvLow == 0 ? (tvStage?.two == true && srcW > 2000 ? 1080 : 720) : tvLow == 1080 ? 720 : 480
             ev("AirPlay: the line is slow, \(tvLow)p now")
+            tvNext(tvAsk())
+        }
+        // Calm for minutes, with plenty loaded: the full size gets another try (twice in a film at most, every change costs a copy of the list).
+        if tvLow > 0, let st = tvStage, st.k < 5, !tvBusy, pageAuto, tvUps < 2, wantPlay, seen,
+           Date().timeIntervalSince(tvCalm) > 150, Date().timeIntervalSince(tvLowAt) > 150, a.loadedTo - a.position > 25 {
+            tvUps += 1; tvLow = 0; tvCalm = Date()
+            ev("AirPlay: the line is calm, the full size again")
             tvNext(tvAsk())
         }
         if still == 0, let t = tvStood { tvStood = nil; if wantPlay && a.runs { tvSay(String(format: "goes on after %.0f s", Date().timeIntervalSince(t))) } }
