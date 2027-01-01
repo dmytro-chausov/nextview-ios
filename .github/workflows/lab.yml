@@ -22,7 +22,7 @@ jobs:
           (xcrun simctl io "$UDID" recordVideo --codec h264 --force one.mp4 & echo $! > rec; wait) &
           sleep 2
           perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$UDID" lab.cookies | grep APP || true
-          kill -INT $(cat rec); sleep 5; grep SRV srv.log | head -90; ls -la one.mp4
+          kill -INT $(cat rec); sleep 5; grep SRV srv.log | head -5; ls -la one.mp4; swiftc lab/see/see.swift -o see 2>&1 | grep error; perl -e "alarm 150; exec \@ARGV" ./see one.mp4
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: one, path: one.mp4, retention-days: 3 }
