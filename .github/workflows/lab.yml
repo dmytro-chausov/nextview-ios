@@ -2,8 +2,18 @@ name: lab
 on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
+  list:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
+          sleep 2; swiftc lab/two.swift -o two
+          for f in all head; do echo "APP == $f"; perl -e 'alarm 60; exec @ARGV' ./two http://127.0.0.1:8009/st/$f.m3u8 62 || true; done
   path:
-    strategy: { fail-fast: false, matrix: { src: [App, Old], os: [macos-15], mode: [tv, phone], exclude: [{ src: Old, mode: phone }] } }
+    strategy: { fail-fast: false, matrix: { src: [App], os: [macos-15, macos-26], mode: [tv, phone], exclude: [{ os: macos-26, mode: phone }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

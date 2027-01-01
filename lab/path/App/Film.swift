@@ -348,8 +348,9 @@ final class Film: NSObject {
             if sig == st.sig { me.tvMade = ask; me.tvBusy = false; me.tvLines(); return } // (the same in other words)
             // A place a little ahead: the TV goes over when the film gets there, and by then the server has made more than one piece.
             let runs = me.wantPlay && me.seen && me.stands(p) < 1
-            let at = me.position(p) + (runs ? min(16, max(8, me.tvTook + 5)) : 0)
-            c.queryItems = c.queryItems?.map { $0.name == "start" ? URLQueryItem(name: "start", value: String(format: "%.2f", at)) : $0 }
+            let at = me.position(p) + (runs ? min(16, max(9, me.tvTook + 6)) : 0)
+            // After a jump iOS asks for the piece before that place first: the server begins there, else it would have to begin twice.
+            c.queryItems = c.queryItems?.map { $0.name == "start" ? URLQueryItem(name: "start", value: String(format: "%.2f", max(0, at - 5))) : $0 }
             guard let u = c.url else { miss("bad address"); return }
             var r = URLRequest(url: u, timeoutInterval: 30)
             r.httpShouldHandleCookies = false
