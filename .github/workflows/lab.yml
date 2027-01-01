@@ -11,4 +11,4 @@ jobs:
       - run: |
           (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
           sleep 2; swiftc lab/two.swift -o two; swiftc lab/sets/desc.swift -o desc && ./desc
-          for f in tiles_bare tiles_head; do echo "APP == $f"; perl -e 'alarm 30; exec @ARGV' ./two http://127.0.0.1:8009/st/$f.m3u8 23.8 quit || true; done
+          for f in tilesb_bare tilesb_head; do echo "APP == $f"; perl -e 'alarm 30; exec @ARGV' ./two http://127.0.0.1:8009/st/$f.m3u8 23.8 quit || true; done
