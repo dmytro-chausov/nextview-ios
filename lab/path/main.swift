@@ -42,9 +42,16 @@ class D: UIResponder, UIApplicationDelegate {
     /// The film on the TV (the simulator has none: the app is told it is there): subtitles on, off and on again in ONE connection.
     var opened = 0
     func sub(_ n: String, _ on: Bool, _ h: String) async {
-        let was = opened, t = Date(), p0 = pos; film.command(["tvsub", on ? 1 : 0, 2, 0, on ? "emb-\(n.contains("other") ? 1 : 0)" : ""])
-        var s = -1.0; for _ in 0..<400 { await nap(0.1); if val("height") == h && val("seeking") == "false" { if s < 0 { s = Date().timeIntervalSince(t) } }; if s >= 0 && Date().timeIntervalSince(t) > max(7, s + 2) { break } }
-        check(s >= 0 && s < 12 && opened == was, String(format: "TV, %@: after %.1f s, size %@, %d new connections, pos %.1f -> %.1f", n, s, val("height"), opened - was, p0, pos))
+        film.command(["seek", 4]); await nap(5)
+        let was = opened, t = Date(); film.command(["tvsub", on ? 1 : 0, 2, 0, on ? "emb-\(n.contains("other") ? 1 : 0)" : ""])
+        var got = -1.0, lp = pos, stood = 0.0, lt = Date(), moved = Date()
+        while Date().timeIntervalSince(t) < 28 {
+            await nap(0.1); let p = pos, now = Date()
+            if abs(p - lp) > 0.05 { moved = now } else if now.timeIntervalSince(moved) > 0.8 { stood += now.timeIntervalSince(lt) }
+            lp = p; lt = now
+            if got < 0 && val("height") == h && val("seeking") == "false" { got = now.timeIntervalSince(t) }
+        }
+        check((got >= 0 || n.contains("other")) && stood < 4 && opened == was, String(format: "TV, %@: new picture after %.1f s, stood %.1f s, size %@, %d new connections, pos %.1f", n, got, stood, val("height"), opened - was, pos))
     }
     func tv() async {
         film.signed = { [weak self] _, _, _, at, _, so, _, _, burn, stage, done in

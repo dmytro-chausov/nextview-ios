@@ -73,6 +73,7 @@ final class Film: NSObject {
     private var tvAt = 0.0
     // The film several times in one list: every change is a jump of the running player, so the TV stays connected (server 0.0.96).
     private var tvStage: (id: String, k: Int, sig: String, two: Bool)?, tvNoStage = false, tvNoOrig = false, tvUps = 0, tvCalm = Date(), tvBusy = false, tvLow = 0, tvLowAt = Date.distantPast
+    private var tvTook = 6.0, tvLeapt = Date.distantPast // how long the server needed for the last copy; when the TV went over to it
     private static var tvNoOwn = Int.max // pictures this wide were refused by the TV as they are: not tried again until the app is opened anew
     private var srcW = 0 // the widest picture of this film the phone showed: 4K goes to the TV smaller
     private var tvKeep: Apple.Kept?                         // the player that is connected to the TV, between two streams
@@ -345,8 +346,9 @@ final class Film: NSObject {
             if k > 7 { miss("all copies used"); return }
             let sig = Film.sig(s)
             if sig == st.sig { me.tvMade = ask; me.tvBusy = false; me.tvLines(); return } // (the same in other words)
-            // The place where the film will be when the copy is ready.
-            let at = me.position(p) + (me.wantPlay ? 1.5 : 0)
+            // A place a little ahead: the TV goes over when the film gets there, and by then the server has made more than one piece.
+            let runs = me.wantPlay && me.seen && me.stands(p) < 1
+            let at = me.position(p) + (runs ? min(14, max(6, me.tvTook + 3)) : 0)
             c.queryItems = c.queryItems?.map { $0.name == "start" ? URLQueryItem(name: "start", value: String(format: "%.2f", at)) : $0 }
             guard let u = c.url else { miss("bad address"); return }
             var r = URLRequest(url: u, timeoutInterval: 30)
@@ -356,16 +358,28 @@ final class Film: NSObject {
                 DispatchQueue.main.async {
                     guard let me = self, still() else { return }
                     guard code == 200 else { miss(code > 0 ? "\(code)" : e?.localizedDescription ?? "no answer"); return }
+                    me.tvTook = Date().timeIntervalSince(t0)
+                    me.tvLeap(p, at, still) {
                     guard p.jump(to: k) else { miss("the film is still loading"); return }
+                    me.tvLeapt = Date()
                     me.tvBusy = false
                     me.tvStage = (st.id, k, sig, st.two)
                     me.tvCalm = Date()
                     me.tvMade = ask
                     me.ev(String(format: "AirPlay: copy %d after %.1f s: ", k, Date().timeIntervalSince(t0)) + sig)
                     me.tvLines() // (something else may have been asked for meanwhile)
+                    }
                 }
             }.resume()
         }
+    }
+
+    /// Waits until the film is at the place the new copy was made for. Not when it is paused, stands, or was moved elsewhere meanwhile.
+    private func tvLeap(_ p: Apple, _ at: Double, _ still: @escaping () -> Bool, _ go: @escaping () -> Void) {
+        guard still() else { return }
+        let left = at - position(p)
+        if left < 0.15 || left > 15 || !wantPlay || stands(p) > 1 { go(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(0.25, left)) { [weak self] in self?.tvLeap(p, at, still, go) }
     }
 
     /// A film that begins while AirPlay is on goes straight to the TV.
@@ -526,9 +540,10 @@ final class Film: NSObject {
         if still > 1.5 && tvStood == nil { tvStood = Date().addingTimeInterval(-still); tvSay("the film stands · " + a.tvFacts()) }
         // On Auto a TV that stands gets a smaller size (its list has one size at a time).
         if still > 1 { tvCalm = Date() }
+        // (right after a change it only loads the new copy: that says nothing about the line)
         // ("Original" with subtitles is converted too: there it may get smaller as well, rather than stand)
         let mayLower = pageAuto || (asked.h == 0 && !tvMade.burn.isEmpty)
-        if still > 6 && tvStage != nil && !tvBusy && mayLower && tvLow != 480 && Date().timeIntervalSince(tvLowAt) > 30 {
+        if still > 6 && Date().timeIntervalSince(tvLeapt) > 18 && tvStage != nil && !tvBusy && mayLower && tvLow != 480 && Date().timeIntervalSince(tvLowAt) > 30 {
             tvLowAt = Date(); tvLow = tvLow == 0 ? (tvStage?.two == true && (srcW > 2000 || !tvMade.burn.isEmpty) ? 1080 : 720) : tvLow == 1080 ? 720 : 480
             ev("AirPlay: the line is slow, \(tvLow)p now")
             tvNext(tvAsk())
