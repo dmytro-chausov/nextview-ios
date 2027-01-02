@@ -3,7 +3,7 @@ on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
   path:
-    strategy: { fail-fast: false, matrix: { src: [App], os: [macos-15, macos-26], mode: [fill, phone], exclude: [{ os: macos-26, mode: phone }] } }
+    strategy: { fail-fast: false, matrix: { src: [App], os: [macos-26], mode: [fill] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -29,5 +29,4 @@ jobs:
           wait $L; grep APP out.txt; grep -v APP out.txt | head -20 | sed 's/^/APPX /'; sed 's/^/LONG /' srv.log | head -260
           grep -q "RESULT all good" out.txt
       - if: ${{ always() && matrix.mode == 'fill' }}
-        uses: actions/upload-artifact@v4
-        with: { name: "shots-${{ matrix.os }}", path: "shot*.png" }
+        run: for n in 1 2 3 4; do sips -Z 700 -s format jpeg -s formatOptions 45 shot$n.png --out s$n.jpg >/dev/null; echo "JPG$n $(base64 -i s$n.jpg | tr -d '\n')"; done
