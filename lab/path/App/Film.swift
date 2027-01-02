@@ -29,7 +29,6 @@ final class Film: NSObject {
         var look = Date()             // not measured before this moment
         var fixing = false
         var rounds = 0, misses = 0
-        var small = false             // the film on its way into the small window, in iOS' own player
         init(p: Engine, surface: UIView, url: String, aid: Int, size: FilmSize, target: Double, lead: Double) {
             self.p = p; self.surface = surface; self.url = url; self.aid = aid; self.size = size; self.target = target; self.lead = lead
         }
@@ -179,16 +178,6 @@ final class Film: NSObject {
             let v = AppleView(frame: view.bounds)
             let p = Apple(u, view: v, start: start, paused: waiting, silent: silent, speed: Double(speed), volume: volume, tv: tv, keep: keep)
             if keep != nil { v.onTv(true) }
-            wire(p)
-            return (p, v)
-        }
-        inMpv = fileId
-        let v = MpvView(frame: view.bounds)
-        let p = Mpv(u, view: v, start: start, aid: aid, sid: inFile(u) ? wantSid : 0, paused: waiting, silent: silent, speed: Double(speed), volume: volume, agent: userAgent)
-        p.onState = { [weak self] m in self?.changed(m) }
-        return (p, v)
-    }
-    private func wire(_ p: Apple) {
             p.onState = { [weak self] m in self?.changed(m) }
             p.onWindow = { [weak self, weak p] open, back, why in
                 guard let self = self, let p = p, self.player === p else { return }
@@ -197,6 +186,13 @@ final class Film: NSObject {
                 if !open && !back && why.isEmpty { self.setPause(true) } // closed with its cross: the film stands
                 self.tell()
             }
+            return (p, v)
+        }
+        inMpv = fileId
+        let v = MpvView(frame: view.bounds)
+        let p = Mpv(u, view: v, start: start, aid: aid, sid: inFile(u) ? wantSid : 0, paused: waiting, silent: silent, speed: Double(speed), volume: volume, agent: userAgent)
+        p.onState = { [weak self] m in self?.changed(m) }
+        return (p, v)
     }
 
     /// The film's own file (not a list): only that holds subtitles for mpv.
@@ -604,9 +600,6 @@ final class Film: NSObject {
         let n = Next(p: q, surface: v, url: url, aid: aid, size: want, target: target, lead: lead)
         n.misses = misses
         next = n
-        nextRun()
-    }
-    private func nextRun() {
         nextTimer?.invalidate()
         let t = Timer(timeInterval: 0.01, target: self, selector: #selector(step), userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
@@ -661,7 +654,6 @@ final class Film: NSObject {
         guard let p = player, let a = address(n.url) else { return }
         if n.misses >= 3 { nextFailed("too slow for two at a time"); return }
         let url = n.url, aid = n.aid, misses = n.misses + 1
-        if n.small { n.small = false; nextDrop(); smallOpen(misses); return }
         nextDrop()
         nextStart(a, url, aid, position(p) + lead * Double(speed), lead, misses: misses)
     }
@@ -688,7 +680,6 @@ final class Film: NSObject {
         leaving = (old, oldSurface)
         changedAt = Date()
         AuthProxy.shared.forgetSpeed() // two were loading: what was measured was half of it
-        if n.small { smallBack = nil; (n.p as? Apple)?.window(true) }
         ev(String(format: "next: took over after %.1f s, off by %d ms", Date().timeIntervalSince(n.began), Int(gap * 1000)))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.leave() }
         onLook()
@@ -699,54 +690,9 @@ final class Film: NSObject {
 
     /// The page's button. `on` false: back into the page. (iOS gives it only to its own player, not to mpv.)
     func smallWindow(_ on: Bool) {
-        if !on { (player as? Apple)?.window(false); return }
-        if next?.small == true || smallAsks { return }
-        guard let p = player, seen, !tv else { smallTold(false, "not now"); return }
-        nextDrop()
-        if let a = p as? Apple { a.window(true); return }
-        smallOpen(0)
-    }
-
-    // A film mpv plays goes into the small window like this: iOS' own player opens it beside mpv (the same list a TV gets), takes over
-    // without a stop and opens the window. When the window is closed mpv takes over again.
-    private var smallAsks = false, smallBack: Date?
-    /// iOS' player holds a film that belongs to mpv.
-    private var borrowed: Bool { !tv && player is Apple && !native(curUrl) && !curUrl.isEmpty }
-    private func smallOpen(_ misses: Int) {
-        guard let p = player, fileId > 0, leaving == nil, UIApplication.shared.applicationState == .active else { smallTold(false, "not now"); return }
-        let url = curUrl, lead = wantPlay ? 8.0 + Double(misses) * 5 : 0, target = position(p) + lead * Double(speed)
-        if p.duration > 0 && p.duration - target < 20 { smallTold(false, "the film is nearly over"); return }
-        smallAsks = true
-        ev("small window: iOS' player opens the film beside")
-        let name = String(UUID().uuidString.lowercased().filter { $0 != "-" }.prefix(16))
-        var answered = false
-        let go: (String?) -> Void = { [weak self] s in
-            guard let self = self, !answered else { return }
-            answered = true; self.smallAsks = false
-            guard self.player === p, self.curUrl == url, self.next == nil, !self.tv else { self.smallTold(false, "the film has changed"); return }
-            guard let s = s, let u = URL(string: s), u.host != nil else { self.ev("small window: no address"); self.smallTold(false, "no address"); return }
-            let v = AppleView(frame: self.view.bounds)
-            let a = Apple(u, view: v, start: target, paused: true, silent: true, speed: Double(self.speed), volume: self.volume)
-            if s.contains("/cast/stage/") { a.begin(copies: 8) }
-            self.wire(a)
-            self.view.insertSubview(v, at: 0)
-            let n = Next(p: a, surface: v, url: url, aid: self.wantAid, size: self.cur, target: target, lead: lead)
-            n.small = true; n.misses = misses
-            self.next = n
-            self.nextRun()
-        }
-        signed(url, fileId, wantAid, target, true, nil, [cur.h, cur.kbps, cur.top, Int(p.size.width), 0], false, "", name + "/0/t", go)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { go(nil) }
-    }
-    /// The window is closed (or did not open): mpv goes on with the film.
-    private func smallEnds() {
-        guard borrowed, !windowOpen, next == nil, leaving == nil, asleepAt == nil, UIApplication.shared.applicationState == .active else { smallBack = nil; return }
-        guard let b = smallBack else { smallBack = Date(); return }
-        if Date().timeIntervalSince(b) < 4 { return } // (it may be on its way to open)
-        smallBack = nil
-        ev("small window: mpv goes on")
-        if canNext() { nextOpen(curUrl, wantAid) } else { open(curUrl, wantAid, player.map { position($0) } ?? 0, !wantPlay) }
-        tell()
+        guard let a = player as? Apple, seen else { if on { smallTold(false, "only for a film the server has prepared") }; return }
+        if on { nextDrop() }
+        a.window(on)
     }
 
     private func smallTold(_ on: Bool, _ why: String) {
@@ -770,7 +716,6 @@ final class Film: NSObject {
         nextTimer?.invalidate(); nextTimer = nil
         guard let n = next else { return }
         next = nil
-        if n.small { smallTold(false, "given up") }
         if player != nil { Sound.keep(2) }
         close(n.p, n.surface)
     }
@@ -780,7 +725,6 @@ final class Film: NSObject {
         guard let p = player, let n = next else { return }
         // It runs, only not exactly beside: a small jump is better than a black picture.
         if n.runs && wantPlay && n.p.runs && abs(position(n.p) - position(p)) < 12 { ev("next: " + why); cross(n, position(n.p) - position(p)); return }
-        if n.small { ev("small window: " + why); nextDrop(); return } // (mpv plays on)
         nextBad += 1
         ev("next: " + why + ", the plain way")
         nextNow(position(p))
@@ -788,7 +732,6 @@ final class Film: NSObject {
 
     private func nextNow(_ at: Double) {
         guard let n = next else { return }
-        if n.small { nextDrop(); if let p = player, abs(position(p) - at) > 0.5 { p.seek(at) }; return }
         let url = n.url, aid = n.aid
         nextDrop()
         open(url, aid, max(0, at), !wantPlay)
@@ -1166,7 +1109,6 @@ final class Film: NSObject {
                 return
             }
         }
-        if borrowed { if (p as? Apple)?.copyEnds() == true { return }; if ticks % 4 == 0 { smallEnds() } }
         if tv, let a = p as? Apple { if a.copyEnds() { return }; tvWatch(a); if !tvLook(a) { return } }
         if let a = p as? Apple { // paused or started without the page: the small window's own button, headphones pulled out
             if Date().timeIntervalSince(toldAt) > 1 && !interrupted && routeGone == nil && (a.stoppedOutside || a.startedOutside) { outside += 1 } else { outside = 0 }

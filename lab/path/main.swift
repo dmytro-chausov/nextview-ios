@@ -99,23 +99,6 @@ class D: UIResponder, UIApplicationDelegate {
                 if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1500))) }
                 say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
             }
-            if CommandLine.arguments.contains("small") {
-                film.signed = { _, _, _, at, _, _, _, _, _, stage, done in done(H + "stage/T/" + String(stage.prefix(16)) + String(format: "/index.m3u8?start=%.2f&q=h1440&audio=0", at)) }
-                let t = Date(); stands = 0; jumps = 0; lastPos = -1; watching = true; film.smallWindow(true)
-                for _ in 0..<300 { await nap(0.1); if val("height") == "240" && val("seen") == "true" { break } }
-                check(val("height") == "240" && stands < 1 && jumps == 0, String(format: "iOS' player has the film after %.1f s, stood %.1f s, %d jumps, pos %.1f", Date().timeIntervalSince(t), stands, jumps, pos))
-                let b = Date(); stands = 0; jumps = 0
-                for _ in 0..<300 { await nap(0.1); if val("height") == "720" { break } }
-                check(val("height") == "720" && stands < 1 && jumps == 0, String(format: "mpv has it back after %.1f s, stood %.1f s, %d jumps, pos %.1f", Date().timeIntervalSince(b), stands, jumps, pos))
-                await watch("after the small window", 8, "720")
-                watching = false; film.command(["set_property", "pause", true]); await nap(1); let p0 = pos; film.smallWindow(true)
-                for _ in 0..<200 { await nap(0.1); if val("height") == "240" { break } }
-                check(val("height") == "240" && abs(pos - p0) < 0.3, "paused: iOS' player has it, \(p0) -> \(pos)")
-                for _ in 0..<200 { await nap(0.1); if val("height") == "720" { break } }
-                check(val("height") == "720" && abs(pos - p0) < 0.3 && val("paused") == "true", "paused: mpv has it back, \(p0) -> \(pos)")
-                if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1800))) }
-                say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
-            }
             if CommandLine.arguments.contains("tv") { watching = false; await tv(); say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0) }
             await change("to 2K", "h1440", "360", within: 22); await watch("2K", 40, "360")
             await change("back to the film", "film", "720", within: 15); await watch("film", 8, "720")

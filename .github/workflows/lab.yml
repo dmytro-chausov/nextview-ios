@@ -3,7 +3,7 @@ on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
   path:
-    strategy: { fail-fast: false, matrix: { src: [App], os: [macos-15, macos-26], mode: [fill, small, phone], exclude: [{ os: macos-26, mode: phone }, { os: macos-26, mode: small }] } }
+    strategy: { fail-fast: false, matrix: { src: [App], os: [macos-15, macos-26], mode: [fill, phone], exclude: [{ os: macos-26, mode: phone }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
