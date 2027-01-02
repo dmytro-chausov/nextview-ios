@@ -3,18 +3,46 @@ on: { push: { branches: [lab-lists] } }
 permissions: { contents: read }
 jobs:
   start:
-    runs-on: macos-15
-    timeout-minutes: 20
+    runs-on: macos-26
+    timeout-minutes: 25
     env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v4
       - run: |
           set +e
-          UDID=$(xcrun simctl list devices available | grep -A8 "iOS 18" | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
-          xcrun simctl boot "$UDID" &
-          for i in 1 2 3; do which xcodegen >/dev/null || brew install -q xcodegen 2>&1 | tail -3; done; xcodegen -q
-          xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error" | head
-          A="$RUNNER_TEMP/sim/Build/Products/Release-iphonesimulator/NextView.app"; otool -L "$A/NextView" | grep -i webkit | sed 's/^/APP /'
+          cat > /tmp/hook.py <<'P'
+          import sys
+          s=open(sys.argv[1]).read()
+          m='        // From the right edge: the menu'
+          assert s.count(m)==1
+          s=s.replace(m,"""        func labHas(_ v: UIView) -> Int { (v is MPVolumeView ? 1 : 0) + v.subviews.reduce(0) { $0 + labHas($1) } }
+                  func labSay(_ t: String) { print("APP \\(t): volume views in the window \\(self.view.window.map { labHas($0) } ?? -1), sliders \\(self.volumeView.subviews.filter { $0 is UISlider }.count), phone \\(AVAudioSession.sharedInstance().outputVolume)") }
+                  try? AVAudioSession.sharedInstance().setActive(true)
+                  let t0 = DispatchTime.now()
+                  DispatchQueue.main.asyncAfter(deadline: t0 + 4) { labSay("at rest") }
+                  DispatchQueue.main.asyncAfter(deadline: t0 + 40) { labSay("before setting"); for i in 0..<8 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.1) { self.setSysVol(Double(30 + i)) } } }
+                  DispatchQueue.main.asyncAfter(deadline: t0 + 41) { labSay("while setting") }
+                  DispatchQueue.main.asyncAfter(deadline: t0 + 44) { labSay("after") }
+          """+m)
+          open(sys.argv[1],'w').write(s)
+          P
+          UDID=$(xcrun simctl list devices available | grep -A12 "iOS 26" | grep -m1 "iPhone 17 Pro" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          (xcrun simctl boot "$UDID"; open -a Simulator --args -CurrentDeviceUDID "$UDID") &
+          for i in 1 2 3; do which xcodegen >/dev/null || brew install -q xcodegen 2>&1 | tail -3; done
+          B() { # name
+            python3 /tmp/hook.py App/MainVC.swift || exit 1; xcodegen -q
+            xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error" | head
+            cp -R "$RUNNER_TEMP/sim/Build/Products/Release-iphonesimulator/NextView.app" "$RUNNER_TEMP/$1.app"; }
+          B new; cp lab/OldMain.swift App/MainVC.swift; B old
           xcrun simctl bootstatus "$UDID" -b >/dev/null
-          xcrun simctl install "$UDID" "$A" || exit 1
-          perl -e 'alarm 25; exec @ARGV' xcrun simctl launch --console-pty "$UDID" app.nextview.ios 2>&1 | cut -c1-300 | head -20
+          for n in old new; do
+            echo "APP == $n"
+            xcrun simctl install "$UDID" "$RUNNER_TEMP/$n.app" || exit 1
+            (perl -e 'alarm 50; exec @ARGV' xcrun simctl launch --console-pty "$UDID" app.nextview.ios 2>&1 | grep -a APP | cut -c1-300) &
+            sleep 12
+            perl -e 'alarm 15; exec @ARGV' osascript -e 'tell application "Simulator" to activate' -e 'tell application "System Events" to tell process "Simulator" to click menu item "Increase Volume" of menu "Device" of menu bar 1' 2>&1 | sed 's/^/APP menu: /' | cut -c1-250
+            xcrun simctl io "$UDID" screenshot "/tmp/$n.png" >/dev/null 2>&1
+            sips -s format jpeg -Z 600 "/tmp/$n.png" --out "/tmp/$n.jpg" >/dev/null; echo "JPG_$n $(base64 -i /tmp/$n.jpg | tr -d '\n')"
+            wait %2 2>/dev/null; sleep 32
+            xcrun simctl terminate "$UDID" app.nextview.ios
+          done

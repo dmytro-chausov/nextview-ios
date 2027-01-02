@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.7.7"
+let appVersion = "0.7.8"
 /// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
 private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
@@ -50,7 +50,10 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private let dim = UIView()
     private let glow = UIView()
     private let film = Film()
+    /// Sets the phone's volume for the page's slider. As long as it stands in the window iOS hides its own volume bar,
+    /// so it is put there only for the moment of setting.
     private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 10, height: 10))
+    private var volWant: Float = 1, volAway: DispatchWorkItem?
     private let strip = TopStrip()
     private let cover = Pulse()
     private var coverNo = 0
@@ -104,7 +107,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.043, green: 0.043, blue: 0.063, alpha: 1)
-        setbuf(stdout, nil); print("APP the first screen starts on iOS", UIDevice.current.systemVersion)
 
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
@@ -193,7 +195,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         }
 
         volumeView.alpha = 0.01
-        view.addSubview(volumeView)
         routePicker.alpha = 0.01
         routePicker.prioritizesVideoDevices = true
         view.addSubview(routePicker)
@@ -537,7 +538,21 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
     private func setSysVol(_ pct: Double) {
         let v = Float(max(0, min(100, pct)) / 100)
-        for s in volumeView.subviews { if let sl = s as? UISlider { sl.value = v; sl.sendActions(for: .touchUpInside) } }
+        // The page repeats what the phone's own buttons did: nothing to do.
+        if volumeView.superview == nil, abs(AVAudioSession.sharedInstance().outputVolume - v) < 0.006 { return }
+        volWant = v
+        if volumeView.superview == nil {
+            view.addSubview(volumeView)
+            // A slider just put there takes the phone's own value first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.putSysVol() }
+        } else { putSysVol() }
+        volAway?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.volumeView.removeFromSuperview() }
+        volAway = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: w)
+    }
+    private func putSysVol() {
+        for s in volumeView.subviews { if let sl = s as? UISlider { sl.value = volWant; sl.sendActions(for: .touchUpInside) } }
     }
 
     /// Brightness of the picture: darker with a black layer, brighter with a white one, only over the film's place.
