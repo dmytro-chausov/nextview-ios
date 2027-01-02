@@ -130,7 +130,7 @@ final class Film: NSObject {
         playId = (o["id"] as? NSNumber)?.intValue ?? 0
         title = (o["title"] as? String) ?? title
         let film = (o["fileId"] as? NSNumber)?.intValue ?? 0
-        if film != fileId { tvHold = nil; tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0 } // (what a TV refused was the film before)
+        if film != fileId { byHand = nil; looks = 0; lookAt = .distantPast; tvHold = nil; tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0 } // (what a TV refused was the film before)
         fileId = film
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         setTvSub(o["tvsub"] as? [Any] ?? [])
@@ -1126,6 +1126,7 @@ final class Film: NSObject {
         if rescue(p, still) { tell(); return }
         ticks += 1
         tickedAt = Date()
+        fillLook()
         if ticks % 4 == 0 { autoStep(p, still) }
         if ticks % 20 == 0 { // every five seconds
             let i = ProcessInfo.processInfo
@@ -1295,6 +1296,58 @@ final class Film: NSObject {
         view.frame = CGRect(x: CGFloat(rx) * k, y: CGFloat(ry) * k, width: CGFloat(rw) * k, height: CGFloat(rh) * k)
         view.isHidden = false
         view.alpha = 1
+        fillLook()
+    }
+
+    // The phone's screen is wider than 16:9. Many wide films have their black bars in the file itself and would get bars on all four
+    // sides: such a picture grows until only the bars are gone. Two fingers apart: it fills the screen whatever is cut off, together:
+    // the whole picture; that counts for this film. Only lying down, with the film over the whole screen.
+    private var byHand: Bool?, grown: (id: ObjectIdentifier, k: Double)?, lookAt = Date.distantPast, looks = 0
+    var wide: Bool {
+        let b = hostBounds(), f = view.frame
+        return player != nil && !tv && !view.isHidden && b.width > b.height && f.width > b.width - 3 && f.height > b.height - 3
+    }
+    func fill(_ on: Bool) {
+        if byHand == on || !wide { return }
+        byHand = on
+        ev(on ? "the picture fills the screen" : "the whole picture")
+        fillLook()
+    }
+    private func fillLook() {
+        guard let p = player else { return }
+        var k = 0.0
+        if wide { k = byHand.map { $0 ? 1 : 0 } ?? barsGone(p) }
+        let id = ObjectIdentifier(p as AnyObject)
+        if let g = grown, g.id == id, abs(g.k - k) < 0.002 { return }
+        let fresh = grown?.id != id
+        grown = (id, k)
+        if fresh && k == 0 { return }
+        p.fill(k)
+    }
+    /// How far the picture can grow (1 = the whole screen) before anything but its black bars is cut off.
+    private func barsGone(_ p: Engine) -> Double {
+        let s = p.size, b = hostBounds()
+        guard fileId > 0, s.height > 0, b.height > 0 else { return 0 }
+        let cut = (1 - (s.width / s.height) / (b.width / b.height)) / 2 // cut off above (and below) when the screen is full
+        guard cut > 0.005 else { return 0 }
+        let key = "\(fileId)"
+        var known = UserDefaults.standard.dictionary(forKey: "bars") as? [String: Double] ?? [:]
+        if let m = p as? Mpv {
+            if seen && wantPlay && asleepAt == nil && !p.moving && Date() > lookAt {
+                looks += 1
+                lookAt = Date().addingTimeInterval(looks < 6 ? 3 : 30)
+                m.look()
+            }
+            // (one look that finds the picture higher counts at once)
+            let most = m.barMost.flatMap { l in (known[key] ?? 0) - l > 0.004 ? l : nil }
+            if let now = m.bar ?? most, abs((known[key] ?? -1) - now) > 0.002 {
+                if known.count > 300 { known = [:] }
+                known[key] = now
+                UserDefaults.standard.set(known, forKey: "bars")
+                ev(String(format: "black bars in the film: %.1f %%", now * 100))
+            }
+        }
+        return max(0, min(1, (known[key] ?? 0) / cut))
     }
 
     var shown: Bool { player != nil && !view.isHidden && view.alpha > 0.5 }
