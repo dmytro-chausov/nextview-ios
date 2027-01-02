@@ -543,8 +543,8 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         volWant = v
         if volumeView.superview == nil {
             view.addSubview(volumeView)
-            // A slider just put there takes the phone's own value first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.putSysVol() }
+            // A slider just put there comes a moment later and takes the phone's own value first.
+            for t in [0.15, 0.5] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.putSysVol() } }
         } else { putSysVol() }
         volAway?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.volumeView.removeFromSuperview() }

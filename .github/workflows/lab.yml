@@ -20,8 +20,8 @@ jobs:
                   try? AVAudioSession.sharedInstance().setActive(true)
                   let t0 = DispatchTime.now()
                   DispatchQueue.main.asyncAfter(deadline: t0 + 4) { labSay("at rest") }
-                  DispatchQueue.main.asyncAfter(deadline: t0 + 40) { labSay("before setting"); for i in 0..<8 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.1) { self.setSysVol(Double(30 + i)) } } }
-                  DispatchQueue.main.asyncAfter(deadline: t0 + 41) { labSay("while setting") }
+                  DispatchQueue.main.asyncAfter(deadline: t0 + 40) { labSay("before setting"); for i in 0..<8 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.1) { self.setSysVol(Double(30 + i)); if i == 7 { labSay("while setting") } } } }
+                  DispatchQueue.main.asyncAfter(deadline: t0 + 41) { labSay("a second later") }
                   DispatchQueue.main.asyncAfter(deadline: t0 + 44) { labSay("after") }
           """+m)
           open(sys.argv[1],'w').write(s)
@@ -38,11 +38,12 @@ jobs:
           for n in old new; do
             echo "APP == $n"
             xcrun simctl install "$UDID" "$RUNNER_TEMP/$n.app" || exit 1
-            (perl -e 'alarm 50; exec @ARGV' xcrun simctl launch --console-pty "$UDID" app.nextview.ios 2>&1 | grep -a APP | cut -c1-300) &
-            sleep 12
-            perl -e 'alarm 15; exec @ARGV' osascript -e 'tell application "Simulator" to activate' -e 'tell application "System Events" to tell process "Simulator" to click menu item "Increase Volume" of menu "Device" of menu bar 1' 2>&1 | sed 's/^/APP menu: /' | cut -c1-250
+            (perl -e 'alarm 75; exec @ARGV' xcrun simctl launch --console-pty "$UDID" app.nextview.ios 2>&1 | grep -a APP | cut -c1-300) &
+            sleep 10
+            [ $n = old ] && { perl -e 'alarm 40; exec @ARGV' osascript -e 'tell application "Simulator" to activate' -e 'tell application "System Events" to tell process "Simulator" to get name of every menu item of menu 1 of every menu bar item of menu bar 1' 2>&1 | tr ',' '\n' | grep -iE "vol|hardw|button|error|lock" | sed 's/^/APP item: /' | cut -c1-200; }
+            for v in "Volume Up" "Increase Volume"; do perl -e 'alarm 15; exec @ARGV' osascript -e "tell application \"System Events\" to tell process \"Simulator\" to click menu item \"$v\" of menu \"Device\" of menu bar 1" 2>&1 | sed 's/^/APP menu: /' | cut -c1-200; done
             xcrun simctl io "$UDID" screenshot "/tmp/$n.png" >/dev/null 2>&1
             sips -s format jpeg -Z 600 "/tmp/$n.png" --out "/tmp/$n.jpg" >/dev/null; echo "JPG_$n $(base64 -i /tmp/$n.jpg | tr -d '\n')"
-            wait %2 2>/dev/null; sleep 32
-            xcrun simctl terminate "$UDID" app.nextview.ios
+            sleep 45
+            xcrun simctl terminate "$UDID" app.nextview.ios || true
           done
