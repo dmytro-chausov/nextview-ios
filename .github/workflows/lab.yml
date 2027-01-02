@@ -30,4 +30,4 @@ jobs:
           grep -q "RESULT all good" out.txt
       - if: ${{ always() && matrix.mode == 'fill' }}
         uses: actions/upload-artifact@v4
-        with: { name: shots-${{ matrix.os }}, path: shot*.png }
+        with: { name: "shots-${{ matrix.os }}", path: "shot*.png" }
