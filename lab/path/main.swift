@@ -64,7 +64,13 @@ class D: UIResponder, UIApplicationDelegate {
         film.command(["seek", 2]); await nap(2)
         film.command(["tvsub", 1, 2, 0, "emb-0"]); labTv = true
         NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil)
-        for _ in 0..<250 { await nap(0.1); if val("tv") == "true" && val("height") == "360" && val("seen") == "true" { break } }
+        let on = Date(), at0 = pos
+        for _ in 0..<250 { await nap(0.1); if val("tv") == "true" && val("height") == "360" && val("seen") == "true" && val("paused") == "true" { break } }
+        check(val("paused") == "true" && abs(pos - at0) < 4, String(format: "TV: the film paused itself there after %.1f s, %.1f -> %.1f", Date().timeIntervalSince(on), at0, pos))
+        let stood = pos; await nap(5)
+        check(val("paused") == "true" && abs(pos - stood) < 0.3, String(format: "TV: it waits, %.1f -> %.1f, %.0f s loaded", stood, pos, ahead))
+        film.command(["set_property", "pause", false]); await nap(3)
+        check(val("paused") == "false" && pos > stood + 1, String(format: "TV: play goes on, pos %.1f", pos))
         check(val("height") == "360" && opened == 1, "TV: the film with subtitles, size \(val("height")), \(opened) connection"); await nap(4)
         await sub("subtitles off", false, "240"); await sub("subtitles on", true, "360"); await sub("other subtitles", true, "360"); await sub("off again", false, "240")
         film.command(["seek", 30]); let t = Date(); var ok = false; while Date().timeIntervalSince(t) < 25 { await nap(0.1); if pos > 31.5 && val("seeking") == "false" { ok = true; break } }
