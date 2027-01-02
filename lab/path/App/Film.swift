@@ -248,7 +248,7 @@ final class Film: NSObject {
     @objc private func routeChanged() {
         DispatchQueue.main.async {
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(self.routeLook), object: nil)
-            self.perform(#selector(self.routeLook), with: nil, afterDelay: 0.8)
+            self.perform(#selector(self.routeLook), with: nil, afterDelay: 0.3)
         }
     }
 
@@ -309,7 +309,7 @@ final class Film: NSObject {
             if s.contains("/cast/stage/"), let a = self.player as? Apple {
                 a.begin(copies: 8)
                 self.tvStage = (name, 0, Film.sig(s), s.contains("&orig=1"))
-                if s.contains("&orig=1") { self.noPictureAt = 25 } // (nothing to convert: a TV that takes it shows it soon)
+                if s.contains("&orig=1") { self.noPictureAt = 35 } // (nothing to convert: a TV that takes it shows it soon)
                 self.ev(s.contains("&orig=1") ? "AirPlay: the film's own picture, nothing is converted" : "AirPlay: converted by the server")
             }
             self.tvLines()
@@ -845,14 +845,25 @@ final class Film: NSObject {
         pageAuto = on
         if !on { level = nil; steer = false }
         // "Original" by hand with the film on the TV: what a slow line or a refusal had changed is forgotten, the film itself gets another try.
+        // (A moment later: a smaller size picked by hand leaves Auto first and names itself only then.)
         if !on && tv && (asked.h == 0 || asked.h > 1440) && (tvLow > 0 || tvNoOrig || tvNoStage) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.tvOriginal() }
+            return
+        }
+        if player != nil { resize() }
+    }
+
+    private func tvOriginal() {
+        guard !pageAuto, tv, player != nil else { return }
+        let small = (URLComponents(string: curUrl)?.queryItems ?? []).contains { $0.name == "q" && (Int(($0.value ?? "").dropFirst()) ?? 9999) <= 1440 }
+        if !small && (asked.h == 0 || asked.h > 1440) && (tvLow > 0 || tvNoOrig || tvNoStage) {
             tvLow = 0; tvNoOrig = false; tvNoStage = false; Film.tvNoOwn = .max
             ev("AirPlay: Original picked, the film's own picture again")
             tvWork?.cancel(); tvWork = nil
             if let st = tvStage, st.two, !tvBusy { tvNext(tvAsk()) } else { tvBusy = false; toTv() }
             return
         }
-        if player != nil { resize() }
+        resize()
     }
 
     private func wish(_ url: String) -> FilmSize {

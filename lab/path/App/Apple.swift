@@ -84,15 +84,18 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
     init(_ url: URL, view: AppleView, start: Double, paused: Bool, silent: Bool, speed: Double, volume: Double, tv: Bool = false, keep: Kept? = nil) {
         self.url = url; self.view = view; self.paused = paused; self.speed = speed
         item = AVPlayerItem(url: url)
-        item.preferredForwardBufferDuration = 120
+        // For a TV the phone opens the film first: what it loads then is thrown away when the TV takes over, and it takes the line away
+        // from the TV. So a little is enough, and much only when the film runs there (roomy()).
+        item.preferredForwardBufferDuration = tv ? 6 : 120
         item.startsOnFirstEligibleVariant = true
         // For a TV the place is told before the film is handed over: else it shows the beginning first and jumps then.
         if tv && start > 1 { item.seek(to: CMTime(seconds: start, preferredTimescale: 1000), completionHandler: nil) }
-        if let k = keep { av = k.av; av.replaceCurrentItem(with: item) } else { av = AVPlayer(playerItem: item) }
+        av = keep?.av ?? AVPlayer()
+        // A TV fetches the film itself: only an address it can open without a login may go there, never the app's little server.
+        av.allowsExternalPlayback = tv // (before it has the film: then that goes to the TV at once)
+        av.replaceCurrentItem(with: item)
         super.init()
         target = start
-        // A TV fetches the film itself: only an address it can open without a login may go there, never the app's little server.
-        av.allowsExternalPlayback = tv
         av.appliesMediaSelectionCriteriaAutomatically = false // the sound is chosen by the page
         av.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         av.isMuted = silent
@@ -146,6 +149,13 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         if let l = soundLater { soundLater = nil; sound(l.0, l.1) }
         // A jump may have been asked for while it was opening.
         let to = target ?? start
+        if av.allowsExternalPlayback && copy == 0 && abs(item.currentTime().seconds - to) < 0.7 {
+            // It stands there already: another jump would make the TV load the beginning twice.
+            target = nil
+            if !paused { play() }
+            roomy()
+            return
+        }
         if av.allowsExternalPlayback && (to > 1 || copy > 0) {
             // On a TV it starts only when the place is reached (or after three seconds, whatever the TV says).
             holds = true
@@ -163,6 +173,14 @@ final class Apple: NSObject, Engine, AVPictureInPictureControllerDelegate {
         if !holds || gone || over != nil { return }
         holds = false
         if !paused { play() }
+        roomy()
+    }
+    /// The TV has the film: from now on as much in store as it can hold.
+    private func roomy() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let s = self, !s.gone else { return }
+            s.item.preferredForwardBufferDuration = 120
+        }
     }
 
     private func finish(_ s: PlayState, _ w: String) {
