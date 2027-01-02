@@ -3,12 +3,13 @@ on: { push: { branches: [lab-lists] } }
 permissions: { contents: read }
 jobs:
   door:
-    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: |
+          set +e
           UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           xcrun simctl boot "$UDID" &
           brew install -q xcodegen >/dev/null 2>&1; xcodegen -q
@@ -16,6 +17,6 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app" || exit 1
           (python3 -m http.server 8009 > srv.log 2>&1 &)
-          for t in 127.0.0.1:8009 nobody.invalid http://127.0.0.1:8009; do echo "APP == $t"; SIMCTL_CHILD_NVTYPE=$t perl -e 'alarm 40; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.nextview.ios 2>&1 | grep APP || true
+          for t in 127.0.0.1:8009 nobody.invalid http://127.0.0.1:8009; do echo "APP == $t"; SIMCTL_CHILD_NVTYPE=$t perl -e 'alarm 40; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.nextview.ios 2>&1 | cut -c1-300 | head -40; ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -3; xcrun simctl io "$UDID" screenshot s.png >/dev/null 2>&1
           xcrun simctl terminate "$UDID" app.nextview.ios; xcrun simctl uninstall "$UDID" app.nextview.ios; xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app"; done
           sed 's/^/APP srv /' srv.log | head -20

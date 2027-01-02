@@ -105,6 +105,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.043, green: 0.043, blue: 0.063, alpha: 1)
+        setbuf(stdout, nil)
+        if let t = ProcessInfo.processInfo.environment["NVTYPE"] { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            self?.setup.evaluateJavaScript("NVHome.library('" + t + "')") { r, e in print("APP typed " + t, r ?? "nil", e?.localizedDescription ?? "") } } }
 
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
@@ -183,6 +186,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         film.webWidth = { [weak self] in self?.web.bounds.width ?? 0 }
         film.onLook = { [weak self] in self?.look() }
         film.hostBounds = { [weak self] in self?.filmHost.bounds ?? .zero }
+        film.inRoom = { [weak self] in roomKey(self?.web?.url?.absoluteString ?? "") != "" }
 
         // The microphone of a room is on or off: the film's sound makes room for it.
         micObs = web.observe(\.microphoneCaptureState, options: [.new]) { w, _ in
@@ -707,7 +711,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
         guard w === web, let u = w.url?.absoluteString else { return }
         print("APP loaded setup=\(showingSetup) " + u.prefix(80))
-        if showingSetup, let t = ProcessInfo.processInfo.environment["NVTYPE"], !labTyped { labTyped = true; w.evaluateJavaScript("NVHome.library('" + t + "')") { r, e in print("APP typed " + t, r ?? "nil", e?.localizedDescription ?? "") } }
         uncover()
         if !showingSetup { bareServer = false }
         if !showingSetup { hasSession { _ in } } // remembered for the next start
