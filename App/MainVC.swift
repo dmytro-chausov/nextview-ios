@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.7.5"
+let appVersion = "0.7.6"
 /// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
 private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
@@ -182,6 +182,7 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         film.webWidth = { [weak self] in self?.web.bounds.width ?? 0 }
         film.onLook = { [weak self] in self?.look() }
         film.hostBounds = { [weak self] in self?.filmHost.bounds ?? .zero }
+        film.inRoom = { [weak self] in roomKey(self?.web?.url?.absoluteString ?? "") != "" }
 
         // The microphone of a room is on or off: the film's sound makes room for it.
         micObs = web.observe(\.microphoneCaptureState, options: [.new]) { w, _ in

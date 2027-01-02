@@ -12,6 +12,7 @@ final class Film: NSObject {
     var onLook: () -> Void = {}
     var webWidth: () -> CGFloat = { 0 }
     var hostBounds: () -> CGRect = { .zero }
+    var inRoom: () -> Bool = { false } // (watched together: the film is not paused for the others)
     var userAgent = ""
 
     private var player: Engine?
@@ -129,7 +130,7 @@ final class Film: NSObject {
         playId = (o["id"] as? NSNumber)?.intValue ?? 0
         title = (o["title"] as? String) ?? title
         let film = (o["fileId"] as? NSNumber)?.intValue ?? 0
-        if film != fileId { tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0 } // (what a TV refused was the film before)
+        if film != fileId { tvHold = nil; tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0 } // (what a TV refused was the film before)
         fileId = film
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         setTvSub(o["tvsub"] as? [Any] ?? [])
@@ -248,10 +249,11 @@ final class Film: NSObject {
     @objc private func routeChanged() {
         DispatchQueue.main.async {
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(self.routeLook), object: nil)
-            self.perform(#selector(self.routeLook), with: nil, afterDelay: 0.8)
+            self.perform(#selector(self.routeLook), with: nil, afterDelay: 0.3)
         }
     }
 
+    private var tvHold: Date?, tvRan = 0 // the film is on its way to the TV and will be paused there
     private var routeGone: Date? // the connection to the TV broke off a moment ago
     @objc private func routeLook() {
         let on = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } && !UIScreen.main.isCaptured
@@ -273,6 +275,13 @@ final class Film: NSObject {
             return
         }
         ev(on ? "AirPlay is on" : "AirPlay is off")
+        tvHold = nil
+        if on, wantPlay, fileId > 0, p.duration > 0, !inRoom() {
+            // His wish: AirPlay switched on = the film waits. It stands on the phone at once; the TV begins it (only a film that runs is
+            // sure to come up there), and as soon as it is there it is paused until "play" is pressed.
+            tvHold = Date(); tvRan = 0
+            p.pause()
+        }
         if on { toTv() } else if tv { open(curUrl, wantAid, position(p), !wantPlay || ((p as? Apple)?.stoppedOutside ?? false)); tell() }
     }
 
@@ -294,7 +303,10 @@ final class Film: NSObject {
             let at = start ?? self.player.map { self.position($0) } ?? 0
             guard let s = s, let u = URL(string: s), u.host != nil else {
                 self.tvBad = true; self.ev("AirPlay: no address for the TV")
+                let held = self.tvHold != nil
+                self.tvHold = nil
                 if self.tv || self.player == nil { self.open(url, self.wantAid, at, !self.wantPlay); self.tell() }
+                else if held && self.wantPlay { self.toldAt = Date(); self.player?.play() }
                 return
             }
             let how = asIs ? "" : ", made into H.264", lines = ask.burn.isEmpty ? (ask.subs ? ", with subtitles" : "") : ", subtitles in the picture"
@@ -309,7 +321,7 @@ final class Film: NSObject {
             if s.contains("/cast/stage/"), let a = self.player as? Apple {
                 a.begin(copies: 8)
                 self.tvStage = (name, 0, Film.sig(s), s.contains("&orig=1"))
-                if s.contains("&orig=1") { self.noPictureAt = 25 } // (nothing to convert: a TV that takes it shows it soon)
+                if s.contains("&orig=1") { self.noPictureAt = 35 } // (nothing to convert: a TV that takes it shows it soon)
                 self.ev(s.contains("&orig=1") ? "AirPlay: the film's own picture, nothing is converted" : "AirPlay: converted by the server")
             }
             self.tvLines()
@@ -761,7 +773,7 @@ final class Film: NSObject {
         if wantPlay == pause { pauseSeq += 1 }
         wantPlay = !pause
         resumeAfter = false; resumeBack = false // (the last word counts)
-        toldAt = Date()
+        toldAt = Date(); tvHold = nil
         if pause { p.pause() } else {
             if interrupted { interrupted = false; try? AVAudioSession.sharedInstance().setActive(true) }
             p.play()
@@ -845,14 +857,25 @@ final class Film: NSObject {
         pageAuto = on
         if !on { level = nil; steer = false }
         // "Original" by hand with the film on the TV: what a slow line or a refusal had changed is forgotten, the film itself gets another try.
+        // (A moment later: a smaller size picked by hand leaves Auto first and names itself only then.)
         if !on && tv && (asked.h == 0 || asked.h > 1440) && (tvLow > 0 || tvNoOrig || tvNoStage) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.tvOriginal() }
+            return
+        }
+        if player != nil { resize() }
+    }
+
+    private func tvOriginal() {
+        guard !pageAuto, tv, player != nil else { return }
+        let small = (URLComponents(string: curUrl)?.queryItems ?? []).contains { $0.name == "q" && (Int(($0.value ?? "").dropFirst()) ?? 9999) <= 1440 }
+        if !small && (asked.h == 0 || asked.h > 1440) && (tvLow > 0 || tvNoOrig || tvNoStage) {
             tvLow = 0; tvNoOrig = false; tvNoStage = false; Film.tvNoOwn = .max
             ev("AirPlay: Original picked, the film's own picture again")
             tvWork?.cancel(); tvWork = nil
             if let st = tvStage, st.two, !tvBusy { tvNext(tvAsk()) } else { tvBusy = false; toTv() }
             return
         }
-        if player != nil { resize() }
+        resize()
     }
 
     private func wish(_ url: String) -> FilmSize {
@@ -1090,6 +1113,13 @@ final class Film: NSObject {
         if let a = p as? Apple { // paused or started without the page: the small window's own button, headphones pulled out
             if Date().timeIntervalSince(toldAt) > 1 && !interrupted && routeGone == nil && (a.stoppedOutside || a.startedOutside) { outside += 1 } else { outside = 0 }
             if outside >= 3 { outside = 0; setPause(a.stoppedOutside) }
+        }
+        if let t = tvHold {
+            if let a = p as? Apple, tv {
+                tvRan = a.external && a.runs ? tvRan + 1 : 0
+                if tvRan >= 3 { setPause(true); ev("AirPlay: the film is on the TV and waits for play") }
+            }
+            if tvBad || Date().timeIntervalSince(t) > 90 { tvHold = nil }
         }
         seeking = p.moving
         let still = stands(p)
