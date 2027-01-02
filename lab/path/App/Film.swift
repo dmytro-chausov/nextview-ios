@@ -130,7 +130,7 @@ final class Film: NSObject {
         playId = (o["id"] as? NSNumber)?.intValue ?? 0
         title = (o["title"] as? String) ?? title
         let film = (o["fileId"] as? NSNumber)?.intValue ?? 0
-        if film != fileId { tvHold = nil; tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0 } // (what a TV refused was the film before)
+        if film != fileId { filled = false; tvHold = nil; tvBad = false; tvPlain = false; tvBare = false; tvOneSound = false; tvMade = TvAsk(); srcW = 0; tvNoStage = false; tvNoOrig = false; tvLow = 0; tvUps = 0 } // (what a TV refused was the film before)
         fileId = film
         wantSid = max(0, (o["sid"] as? NSNumber)?.intValue ?? 0)
         setTvSub(o["tvsub"] as? [Any] ?? [])
@@ -1126,6 +1126,7 @@ final class Film: NSObject {
         if rescue(p, still) { tell(); return }
         ticks += 1
         tickedAt = Date()
+        fillLook()
         if ticks % 4 == 0 { autoStep(p, still) }
         if ticks % 20 == 0 { // every five seconds
             let i = ProcessInfo.processInfo
@@ -1295,6 +1296,29 @@ final class Film: NSObject {
         view.frame = CGRect(x: CGFloat(rx) * k, y: CGFloat(ry) * k, width: CGFloat(rw) * k, height: CGFloat(rh) * k)
         view.isHidden = false
         view.alpha = 1
+        fillLook()
+    }
+
+    // Two fingers apart: the picture fills the whole screen (many wide films have their black bars in the file itself, and get bars on
+    // all four sides on a phone); together: as it is. For this film, and only lying down with the film over the whole screen.
+    private var filled = false, filledOn: (id: ObjectIdentifier, on: Bool)?
+    var wide: Bool {
+        let b = hostBounds(), f = view.frame
+        return player != nil && !tv && !view.isHidden && b.width > b.height && f.width > b.width - 3 && f.height > b.height - 3
+    }
+    func fill(_ on: Bool) {
+        if filled == on || !wide { return }
+        filled = on
+        ev(on ? "the picture fills the screen" : "the picture as it is")
+        fillLook()
+    }
+    private func fillLook() {
+        guard let p = player else { return }
+        let id = ObjectIdentifier(p as AnyObject), on = filled && wide
+        if let f = filledOn, f.id == id, f.on == on { return }
+        if filledOn?.id != id && !on { filledOn = (id, false); return }
+        filledOn = (id, on)
+        p.fill(on)
     }
 
     var shown: Bool { player != nil && !view.isHidden && view.alpha > 0.5 }

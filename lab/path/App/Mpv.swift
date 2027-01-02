@@ -155,6 +155,7 @@ final class Mpv: Engine {
     private var soundNo = 0
     func subtitles(_ sid: Int) { put("sid", sid > 0 ? String(sid) : "no") }
     /// Without a picture (the app is not seen: iOS lets nobody draw then) or with it again.
+    func fill(_ on: Bool) { put("panscan", on ? "1.0" : "0.0") }
     func picture(_ on: Bool) { locked { seen = on }; put("vid", on ? "auto" : "no") }
     /// The app goes out of sight: whoever still draws after this is stopped by iOS, and the sound with it. So the main thread
     /// waits here (for a moment at most) until mpv has let go of the picture.

@@ -3,7 +3,7 @@ on: { push: { branches: [lab-subs] } }
 permissions: { contents: read }
 jobs:
   path:
-    strategy: { fail-fast: false, matrix: { src: [App], os: [macos-15, macos-26], mode: [tv, phone], exclude: [{ os: macos-26, mode: phone }] } }
+    strategy: { fail-fast: false, matrix: { src: [App], os: [macos-15, macos-26], mode: [fill, tv], exclude: [{ os: macos-26, mode: tv }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -23,7 +23,11 @@ jobs:
           open -a Simulator; sleep 8
           (python3 lab/path/srv.py new > srv.log 2>&1 &)
           (perl -e 'alarm 400; exec @ARGV' xcrun simctl launch --console-pty "$UDID" lab.path ${{ matrix.mode }} > out.txt 2>&1) & L=$!
+          if [ ${{ matrix.mode }} = fill ]; then for n in 1 2 3 4; do for i in $(seq 120); do grep -q SHOT$n out.txt && break; kill -0 $L 2>/dev/null || break; sleep 0.5; done; sleep 1; xcrun simctl io "$UDID" screenshot shot$n.png; done; fi
           for i in $(seq 220); do sleep 1; grep -q BACKGROUND out.txt && break; kill -0 $L 2>/dev/null || break; done
           xcrun simctl launch "$UDID" com.apple.Preferences; sleep 8; xcrun simctl launch "$UDID" lab.path
           wait $L; grep APP out.txt; grep -v APP out.txt | head -20 | sed 's/^/APPX /'; sed 's/^/LONG /' srv.log | head -260
           grep -q "RESULT all good" out.txt
+      - if: ${{ always() && matrix.mode == 'fill' }}
+        uses: actions/upload-artifact@v4
+        with: { name: shots-${{ matrix.os }}, path: shot*.png }

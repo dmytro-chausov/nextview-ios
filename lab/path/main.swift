@@ -86,6 +86,16 @@ class D: UIResponder, UIApplicationDelegate {
         Task { @MainActor in
             await nap(2)
             await change("film opens", "film", "720", within: 12); await nap(8); stands = 0; jumps = 0
+            if CommandLine.arguments.contains("fill") {
+                let vc = window!.rootViewController!, W = vc.view.bounds.width, H = (W * 375 / 812).rounded()
+                watching = false; film.hostBounds = { CGRect(x: 0, y: 200, width: W, height: H) }
+                film.rect("{\"x\":0,\"y\":200,\"w\":\(W),\"h\":\(H),\"iw\":\(W)}")
+                await nap(3); check(film.wide, "the film is over the whole screen"); say("SHOT1"); await nap(7)
+                film.fill(true); await nap(2); say("SHOT2"); await nap(7)
+                play("h480"); await nap(14); check(val("height") == "240", "another size"); say("SHOT3"); await nap(7)
+                film.fill(false); await nap(2); say("SHOT4"); await nap(7)
+                say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
+            }
             if CommandLine.arguments.contains("tv") { watching = false; await tv(); say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0) }
             await change("to 2K", "h1440", "360", within: 22); await watch("2K", 40, "360")
             await change("back to the film", "film", "720", within: 15); await watch("film", 8, "720")
