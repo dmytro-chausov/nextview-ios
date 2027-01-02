@@ -23,7 +23,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def do_GET(self):
         p,_,qs=self.path.partition('?'); code=200; a=0; typ='video/mp2t'; f=None; more=0
-        if '/file/' in p: f=D+'/film.mkv'; typ='video/x-matroska'
+        if '/file/' in p: f=D+('/bars.mkv' if p.endswith('/B') else '/film.mkv'); typ='video/x-matroska'
         elif '/stage/' in p:
             # The film eight times in one list; the 4K picture itself (orig=1) never comes, as on the TV that refuses it.
             m=re.search(r'/stage/T/(\w+)/(.*)$',p); i,w=m.groups(); g=STG.setdefault(i,{0:None}); print('SRV %6.1f stage %s %s %s'%(time.time()-T0,i[:4],w,qs[:90]),flush=True)

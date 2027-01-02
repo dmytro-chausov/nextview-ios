@@ -3,7 +3,7 @@ import AVFoundation
 var labTv = false
 let appVersion = "lab"
 setbuf(stdout, nil)
-let H = "http://127.0.0.1:8009/apps/nextview/api/cast/", T0 = Date()
+let H = "http://127.0.0.1:8009/apps/nextview/api/cast/", T0 = Date(), H2 = H + "file/B"
 func say(_ s: String) { print(String(format: "APP %6.1f ", Date().timeIntervalSince(T0)) + s) }
 class D: UIResponder, UIApplicationDelegate {
     var window: UIWindow?; let film = Film(); var last = "", bad = 0, q = "film", stands = 0.0, jumps = 0, watching = false, lastPos = -1.0, lastAt = Date()
@@ -90,10 +90,30 @@ class D: UIResponder, UIApplicationDelegate {
                 let vc = window!.rootViewController!, W = vc.view.bounds.width, H = (W * 375 / 812).rounded()
                 watching = false; film.hostBounds = { CGRect(x: 0, y: 200, width: W, height: H) }
                 film.rect("{\"x\":0,\"y\":200,\"w\":\(W),\"h\":\(H),\"iw\":\(W)}")
-                await nap(3); check(film.wide, "the film is over the whole screen"); say("SHOT1"); await nap(7)
-                film.fill(true); await nap(2); say("SHOT2"); await nap(7)
-                play("h480"); await nap(14); check(val("height") == "240", "another size"); say("SHOT3"); await nap(7)
-                film.fill(false); await nap(2); say("SHOT4"); await nap(7)
+                await nap(1); check(film.wide, "the film is over the whole screen"); await nap(13)
+                check(!last.contains("black bars in the film: 1"), "a film without bars stays as it is"); say("SHOT1"); await nap(4)
+                film.fill(true); await nap(1); say("SHOT2"); await nap(4); film.fill(false)
+                film.play(["url": H2, "start": 20.0, "fileId": 78, "id": 2, "aid": 1, "sid": 0, "paused": false, "vsize": 0])
+                await nap(16); say("SHOT3"); await nap(4)
+                check(last.contains("black bars in the film: 12"), "the bars are found"); film.fill(false); await nap(1); say("SHOT4"); await nap(5)
+                if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1500))) }
+                say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
+            }
+            if CommandLine.arguments.contains("small") {
+                film.signed = { _, _, _, at, _, _, _, _, _, stage, done in done(H + "stage/T/" + String(stage.prefix(16)) + String(format: "/index.m3u8?start=%.2f&q=h1440&audio=0", at)) }
+                let t = Date(); stands = 0; jumps = 0; lastPos = -1; watching = true; film.smallWindow(true)
+                for _ in 0..<300 { await nap(0.1); if val("height") == "240" && val("seen") == "true" { break } }
+                check(val("height") == "240" && stands < 1 && jumps == 0, String(format: "iOS' player has the film after %.1f s, stood %.1f s, %d jumps, pos %.1f", Date().timeIntervalSince(t), stands, jumps, pos))
+                let b = Date(); stands = 0; jumps = 0
+                for _ in 0..<300 { await nap(0.1); if val("height") == "720" { break } }
+                check(val("height") == "720" && stands < 1 && jumps == 0, String(format: "mpv has it back after %.1f s, stood %.1f s, %d jumps, pos %.1f", Date().timeIntervalSince(b), stands, jumps, pos))
+                await watch("after the small window", 8, "720")
+                watching = false; film.command(["set_property", "pause", true]); await nap(1); let p0 = pos; film.smallWindow(true)
+                for _ in 0..<200 { await nap(0.1); if val("height") == "240" { break } }
+                check(val("height") == "240" && abs(pos - p0) < 0.3, "paused: iOS' player has it, \(p0) -> \(pos)")
+                for _ in 0..<200 { await nap(0.1); if val("height") == "720" { break } }
+                check(val("height") == "720" && abs(pos - p0) < 0.3 && val("paused") == "true", "paused: mpv has it back, \(p0) -> \(pos)")
+                if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1800))) }
                 say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
             }
             if CommandLine.arguments.contains("tv") { watching = false; await tv(); say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0) }

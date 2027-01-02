@@ -155,7 +155,51 @@ final class Mpv: Engine {
     private var soundNo = 0
     func subtitles(_ sid: Int) { put("sid", sid > 0 ? String(sid) : "no") }
     /// Without a picture (the app is not seen: iOS lets nobody draw then) or with it again.
-    func fill(_ on: Bool) { put("panscan", on ? "1.0" : "0.0") }
+    /// 0 = the whole picture is seen, 1 = it fills the view and what stands over is cut off.
+    func fill(_ k: Double) { put("panscan", String(format: "%.4f", max(0, min(1, k)))) }
+
+    // Black bars that are a part of the film's pictures: now and then one picture is looked at (never the one on the screen: mpv gives a copy).
+    private var bars: [Double] = [] // (under `lock`) the height of the smaller bar, as a part of the picture's height, one for each look
+    func look() {
+        guard let m = locked({ closed ? nil : h }) else { return }
+        var c: [UnsafePointer<CChar>?] = ["screenshot-raw", "video"].map { UnsafePointer(strdup($0)) } + [nil]
+        mpv_command_async(m, 9, &c)
+        c.forEach { if let p = $0 { free(UnsafeMutablePointer(mutating: p)) } }
+    }
+    /// The bar every look has found: at least three must agree, in dark scenes it only seems higher. nil = not known yet.
+    var bar: Double? {
+        locked {
+            guard let low = bars.min() else { return nil }
+            return low < 0.01 ? 0 : bars.filter { $0 - low < 0.004 }.count >= 3 ? low : nil
+        }
+    }
+    /// The smallest bar any look has found: higher than this they are not, whatever was thought before.
+    var barMost: Double? { locked { bars.min() } }
+    private func looked(_ r: mpv_node) {
+        guard r.format == MPV_FORMAT_NODE_MAP, let l = r.u.list?.pointee, let keys = l.keys, let vals = l.values else { return }
+        var w = 0, hh = 0, stride = 0, px: UnsafePointer<UInt8>?, room = 0, form = ""
+        for i in 0..<Int(l.num) {
+            let v = vals[i]
+            switch keys[i].map({ String(cString: $0) }) ?? "" {
+            case "w": w = Int(v.u.int64)
+            case "h": hh = Int(v.u.int64)
+            case "stride": stride = Int(v.u.int64)
+            case "format": if v.format == MPV_FORMAT_STRING, let s = v.u.string { form = String(cString: s) }
+            case "data": if v.format == MPV_FORMAT_BYTE_ARRAY, let b = v.u.ba?.pointee { room = b.size; px = b.data.map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) } }
+            default: break
+            }
+        }
+        guard let d = px, form.hasPrefix("bgr"), w > 64, hh > 64, stride >= w * 4, room >= stride * hh else { return }
+        func lit(_ y: Int) -> Bool {
+            let row = d + y * stride
+            var n = 0, all = 0, x = 0
+            while x < w { let q = row + x * 4; if max(q[0], q[1], q[2]) > 30 { n += 1 }; all += 1; x += 12 }
+            return n * 40 > all
+        }
+        let most = hh / 4 // (higher ones are a dark scene)
+        guard let a = (0..<most).first(where: lit), let b = (0..<most).first(where: { lit(hh - 1 - $0) }) else { return }
+        locked { bars.append(Double(min(a, b)) / Double(hh)); if bars.count > 400 { bars.removeFirst(200) } }
+    }
     func picture(_ on: Bool) { locked { seen = on }; put("vid", on ? "auto" : "no") }
     /// The app goes out of sight: whoever still draws after this is stopped by iOS, and the sound with it. So the main thread
     /// waits here (for a moment at most) until mpv has let go of the picture.
@@ -252,6 +296,8 @@ final class Mpv: Engine {
                     MpvLog.shared.add("failed: \(String(cString: mpv_error_string(f.error)))")
                     over(.error)
                 }
+            case MPV_EVENT_COMMAND_REPLY where e.pointee.reply_userdata == 9:
+                if e.pointee.error >= 0, let d = e.pointee.data { looked(d.assumingMemoryBound(to: mpv_event_command.self).pointee.result) }
             case MPV_EVENT_COMMAND_REPLY where e.pointee.reply_userdata == 7:
                 let end = Date().addingTimeInterval(1.4)
                 while text(m, "current-vo") != nil && Date() < end { usleep(3000) }
