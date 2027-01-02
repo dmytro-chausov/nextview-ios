@@ -49,10 +49,18 @@ final class MpvView: UIView {
 
     override func layoutSubviews() { super.layoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); fit(); CATransaction.commit() }
 
+    /// The page's button: the picture covers the whole place, what stands over is cut off.
+    var filled = false { didSet { if filled != oldValue { CATransaction.begin(); CATransaction.setDisableActions(true); fit(); CATransaction.commit() } } }
+    /// How much of the picture's height is cut off below (and above) then, in per cent: the subtitles mpv draws must stay above it.
+    var onCut: (Int) -> Void = { _ in }
+    private var cut = 0
+
     private func fit() {
         let s = film.bounds.size
         guard s.width > 0, s.height > 0, bounds.width > 0, bounds.height > 0 else { return }
-        let k = min(bounds.width / s.width, bounds.height / s.height)
+        let a = bounds.width / s.width, b = bounds.height / s.height, k = filled ? max(a, b) : min(a, b)
+        let c = filled && a > b ? Int(((1 - b / a) * 50).rounded(.up)) : 0
+        if c != cut { cut = c; onCut(c) }
         film.position = CGPoint(x: bounds.midX, y: bounds.midY)
         film.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
     }
@@ -127,6 +135,7 @@ final class Mpv: Engine {
         t.name = "mpv"; t.qualityOfService = .userInitiated
         t.start()
         order(["loadfile", url.absoluteString])
+        view.onCut = { [weak self] c in self?.put("sub-pos", String(100 - c)) }
     }
 
     // MARK: orders
@@ -155,7 +164,7 @@ final class Mpv: Engine {
     private var soundNo = 0
     func subtitles(_ sid: Int) { put("sid", sid > 0 ? String(sid) : "no") }
     /// The picture fills the view, what stands over is cut off.
-    func fill(_ on: Bool) { put("panscan", on ? "1" : "0") }
+    func fill(_ on: Bool) { view.filled = on }
     /// Without a picture (the app is not seen: iOS lets nobody draw then) or with it again.
     func picture(_ on: Bool) { locked { seen = on }; put("vid", on ? "auto" : "no") }
     /// The app goes out of sight: whoever still draws after this is stopped by iOS, and the sound with it. So the main thread
