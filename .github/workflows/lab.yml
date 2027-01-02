@@ -2,24 +2,17 @@ name: lab
 on: { push: { branches: [lab-lists] } }
 permissions: { contents: read }
 jobs:
-  door:
-    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
-    runs-on: ${{ matrix.os }}
+  links:
+    runs-on: macos-15
     timeout-minutes: 20
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v4
       - run: |
           set +e
-          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
-          xcrun simctl boot "$UDID" &
-          brew install -q xcodegen >/dev/null 2>&1; xcodegen -q
-          [ -d /Applications/Xcode_26.3.app ] && export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-          xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error" | head
-          xcodebuild -version | sed 's/^/APP /'
-          for f in "$RUNNER_TEMP"/sim/Build/Products/Debug-iphonesimulator/NextView.app/NextView*; do [ -f "$f" ] && otool -l "$f" | grep -B3 swiftWebKit | grep -E "cmd |name" | sed 's/^/APP /'; done
-          xcrun simctl bootstatus "$UDID" -b >/dev/null
-          xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app" || exit 1
-          (python3 -m http.server 8009 > srv.log 2>&1 &)
-          for t in 127.0.0.1:8009 nobody.invalid http://127.0.0.1:8009; do echo "APP == $t"; SIMCTL_CHILD_NVTYPE=$t perl -e 'alarm 40; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.nextview.ios 2>&1 | cut -c1-300 | head -40; ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -3; xcrun simctl io "$UDID" screenshot s.png >/dev/null 2>&1
-          xcrun simctl terminate "$UDID" app.nextview.ios; xcrun simctl uninstall "$UDID" app.nextview.ios; xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app"; done
-          sed 's/^/APP srv /' srv.log | head -20
+          brew install -q xcodegen >/dev/null 2>&1
+          look() { xcodegen -q; xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Release -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/$1" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep error | head -5
+            f="$RUNNER_TEMP/$1/Build/Products/Release-iphoneos/NextView.app/NextView"; echo "APP == $1"; otool -L "$f" | grep -i "swift" | sed 's/^/APP /'; nm -m -u "$f" | grep -i swiftWebKit | sed 's/^/APP sym /' | head; otool -l "$f" | grep -B3 swiftWebKit | grep "cmd " | sed 's/^/APP /'; }
+          sed -i '' 's/^.*OTHER_LDFLAGS.*$//' project.yml; look plain
+          echo '        OTHER_LDFLAGS: "$(inherited) -Xlinker -weak_library -Xlinker $(SDKROOT)/usr/lib/swift/libswiftWebKit.tbd"' >> project.yml
+          grep -n -A1 "ARCHS" project.yml | sed 's/^/APP /'; look weak
