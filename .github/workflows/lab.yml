@@ -16,7 +16,7 @@ jobs:
           sed -i '' 's/let on = AVAudioSession.sharedInstance().currentRoute.outputs.contains.*/let on = labTv/' lab/path/Src/Film.swift
           sed -i '' 's/{ !gone \&\& av.isExternalPlaybackActive }/{ !gone \&\& (labTv || av.isExternalPlaybackActive) }/' lab/path/Src/Apple.swift
           grep -c labTv lab/path/Src/Film.swift lab/path/Src/Apple.swift
-          brew install -q xcodegen >/dev/null 2>&1; xcodegen -q
+          for i in 1 2 3; do which xcodegen >/dev/null || brew install -q xcodegen 2>&1 | tail -3; done; xcodegen -q
           xcodebuild -quiet -project Lab.xcodeproj -scheme Lab -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build 2>&1 | grep -E "error" | head
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Lab.app" || exit 1
