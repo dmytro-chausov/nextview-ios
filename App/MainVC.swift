@@ -41,7 +41,7 @@ private func roomKey(_ link: String) -> String {
     return hostOf(link) + "/" + String(link[g])
 }
 
-final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
+final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private let d = UserDefaults.standard
     private var web: WKWebView!
     private var micObs: NSKeyValueObservation?
@@ -206,10 +206,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeMenu(_:)))
         edge.edges = .right
         view.addGestureRecognizer(edge)
-        let two = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
-        two.cancelsTouchesInView = false
-        two.delegate = self
-        view.addGestureRecognizer(two)
 
         strip.more.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             guard let self = self else { done([]); return }
@@ -658,15 +654,6 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         default: break
         }
     }
-
-    // MARK: two fingers on the film
-
-    @objc private func pinched(_ g: UIPinchGestureRecognizer) {
-        if g.state == .began { web.scrollView.pinchGestureRecognizer?.isEnabled = !film.wide } // (the page itself is not to grow then)
-        if g.state == .changed { if g.scale > 1.15 { film.fill(true) } else if g.scale < 0.87 { film.fill(false) } }
-        if g.state == .ended || g.state == .cancelled { web.scrollView.pinchGestureRecognizer?.isEnabled = true }
-    }
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { g is UIPinchGestureRecognizer }
 
     // MARK: menu from the right edge
 

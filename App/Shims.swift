@@ -76,7 +76,7 @@ enum Shims {
     var done=null,cur=0,fns=[];
     window.__nvState=function(st){for(var i=0;i<fns.length;i++){try{fns[i](st)}catch(e){}}};
     window.__nvDone=function(id,r){live=false;if(id!==cur)return;var d=done;done=null;if(d)d(r||{})};
-    window.NextViewDesktop={version:6,android:true,ios:true,under:true,player:true,embed:true,pageSubs:true,all:true,vsize:true,fsubs:true,
+    window.NextViewDesktop={version:6,android:true,ios:true,under:true,player:true,embed:true,pageSubs:true,all:true,vsize:true,fsubs:true,fill:true,
     play:function(o){return new Promise(function(res){var old=done;done=res;cur++;if(old)old({position:-1});
     try{var q={};for(var k in (o||{}))q[k]=o[k];q.id=cur;A.play(JSON.stringify(q))}catch(e){done=null;res({failed:true,reason:'bridge'})}})},
     command:function(c){try{A.command(JSON.stringify(c))}catch(e){}return Promise.resolve(true)},
