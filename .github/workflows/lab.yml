@@ -3,7 +3,7 @@ on: { push: { branches: [lab-lists] } }
 permissions: { contents: read }
 jobs:
   door:
-    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -13,7 +13,10 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           xcrun simctl boot "$UDID" &
           brew install -q xcodegen >/dev/null 2>&1; xcodegen -q
+          [ -d /Applications/Xcode_26.3.app ] && export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error" | head
+          xcodebuild -version | sed 's/^/APP /'
+          for f in "$RUNNER_TEMP"/sim/Build/Products/Debug-iphonesimulator/NextView.app/NextView*; do [ -f "$f" ] && otool -l "$f" | grep -B3 swiftWebKit | grep -E "cmd |name" | sed 's/^/APP /'; done
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app" || exit 1
           (python3 -m http.server 8009 > srv.log 2>&1 &)
