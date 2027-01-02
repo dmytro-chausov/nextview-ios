@@ -90,12 +90,11 @@ class D: UIResponder, UIApplicationDelegate {
                 let vc = window!.rootViewController!, W = vc.view.bounds.width, H = (W * 375 / 812).rounded()
                 watching = false; film.hostBounds = { CGRect(x: 0, y: 200, width: W, height: H) }
                 film.rect("{\"x\":0,\"y\":200,\"w\":\(W),\"h\":\(H),\"iw\":\(W)}")
-                await nap(1); check(film.wide, "the film is over the whole screen"); await nap(13)
-                check(!last.contains("black bars in the film: 1"), "a film without bars stays as it is"); say("SHOT1"); await nap(4)
-                film.fill(true); await nap(1); say("SHOT2"); await nap(4); film.fill(false)
                 film.play(["url": H2, "start": 20.0, "fileId": 78, "id": 2, "aid": 1, "sid": 0, "paused": false, "vsize": 0])
-                await nap(16); say("SHOT3"); await nap(4)
-                check(last.contains("black bars in the film: 12"), "the bars are found"); film.fill(false); await nap(1); say("SHOT4"); await nap(5)
+                await nap(7); check(val("height") == "720", "the film with bars"); say("SHOT1"); await nap(4)
+                film.command(["set_property", "panscan", 1]); await nap(1); say("SHOT2"); await nap(4)
+                play("h480"); await nap(14); check(val("height") == "240", "another size"); say("SHOT3"); await nap(4)
+                film.command(["set_property", "panscan", 0]); await nap(1); say("SHOT4"); await nap(4)
                 if let r = last.range(of: "ev:[") { say("events " + String(last[r.upperBound...].prefix(1500))) }
                 say("RESULT \(bad == 0 ? "all good" : "\(bad) failed")"); exit(0)
             }
