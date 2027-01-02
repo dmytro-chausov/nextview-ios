@@ -83,16 +83,24 @@ enum Shims {
     sysvol:function(){try{return A.sysVol()}catch(e){return -1}},
     stop:function(){var d=done;done=null;cur++;try{A.stop()}catch(e){}if(d)d({position:-1});return Promise.resolve(true)},
     onState:function(fn){if(typeof fn!=='function')return function(){};fns.push(fn);return function(){var i=fns.indexOf(fn);if(i>=0)fns.splice(i,1)}},
-    rect:function(r){try{A.rect(r?JSON.stringify({x:r.x,y:r.y,w:r.w,h:r.h,iw:window.innerWidth,ih:window.innerHeight}):'')}catch(e){}}
+    rect:function(r){try{A.rect(r?JSON.stringify({x:r.x,y:r.y,w:r.w,h:r.h,iw:(document.documentElement.getBoundingClientRect().width||window.innerWidth),ih:window.innerHeight}):'')}catch(e){}}
     };})();
     """#
 
     /// The address of the film a TV can open without a login (AirPlay): the server signs one for the film, valid for 12 hours;
     /// in a room the addresses are signed already. Runs in the page: `url`, `id` (the film), `aid` (sound track, from 1), `at` (second),
-    /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted.
+    /// `asIs`: the TV gets HEVC and HDR as they are, nothing is converted;
+    /// `so`: the subtitles come so many tenths of a second later, null = none (they are in the list: a TV shows only what is in the stream);
+    /// `burn`: the subtitle the server draws into the picture ("emb-2", "side-123"), '' = none: the film is then converted, in Full HD unless a size is picked;
+    /// `stage`: "name/0" = the film several times in one list (server 0.0.96), so that a change is only a jump: "name/3" = the address that
+    /// gives the 4th copy what is asked for now; '' = not that way;
+    /// `all`: every sound track in the list;
+    /// `size`: [height, kbit/s, the largest height on Auto, the width of the picture the phone showed], 0 = any;
+    /// a 4K picture never goes to the TV (2K arrived there, 4K stayed black): it gets a smaller size of the film; `tv`: a name for this TV, so that the server converts a film for it only once.
     static let signed = #"""
     try{
-      const u=new URL(url,location.href),q=u.searchParams;
+      if(!window.NextViewStage)stage='';
+      const u=new URL(url,location.href),q=u.searchParams,subs=so===null?'':burn?'&burn='+burn+'&so='+so:'&subs=1&so='+so;
       if(u.host!==location.host)return /\.m3u8$/i.test(u.pathname)?u.href:'';
       let m=u.pathname.match(/^(.*\/apps\/nextview\/api)\/cast\/(\w+)\/([^\/]+)/),base,kind='',tok;
       if(m){base=m[1];kind=m[2];tok=m[3]}
@@ -107,28 +115,97 @@ enum Shims {
         tok=String((await r.json()).file||'').split('?')[0].split('/').pop();
       }
       if(!tok)return '';
-      if(kind==='abr')return u.href;
+      const z=size[0],top=size[2];
+      if(kind==='abr'&&!burn&&!stage){if(z)q.set('max',z);if(so!==null){q.set('subs','1');q.set('so',so)}return u.href}
+      if(kind==='abr'&&z)q.set('q','h'+z);
       const to=location.origin+base+'/cast/';
       if(kind==='cut'){
         let a=q.get('a')||'0';
+        // Every sound track in it, the asked one first to be heard: the app changes it in the running film. (`num`: server 0.0.90.)
+        const each=all&&q.get('all')==='1'&&aid>0,opened=a;
         if(q.get('all')==='1'&&aid>1){
           // The list holds every sound track: the asked one is found by its place in it.
           const t=await(await fetch(u.href,{credentials:'same-origin'})).text();
           const l=t.split('\n').filter(function(x){return x.indexOf('#EXT-X-MEDIA:')===0&&x.indexOf('TYPE=AUDIO')>0})[aid-1]||'',n=l.match(/URI="[^"]*\/a(\d+)\/index/);
           if(n)a=String(+n[1]%500);
         }
-        const c=to+'cut/'+tok+'/master.m3u8?a='+a+(asIs?'':'&no=hevc')+(q.get('only')?'&only='+encodeURIComponent(q.get('only')):'')+(q.get('max')?'&max='+encodeURIComponent(q.get('max')):'');
+        // The size picked on the page, by its place in the film's list; on Auto up to the largest one the page allows.
+        let only=q.get('only')||'',max=q.get('max')||'',less=false,less2=false,none=!!(burn||stage);
+        {
+          const l=(await(await fetch(u.href,{credentials:'same-origin'})).text()).split('\n'),v=[];
+          l.forEach(function(x,i){if(x.indexOf('#EXT-X-STREAM-INF:')!==0)return;
+            const h=+(x.match(/RESOLUTION=\d+x(\d+)/)||[])[1]||0,k=(+(x.match(/AVERAGE-BANDWIDTH=(\d+)/)||x.match(/BANDWIDTH=(\d+)/)||[])[1]||0)/1000,d=(String(l[i+1]).match(/\/(v\d+)\/index/)||[])[1];
+            if(d)v.push({h:h,k:k,d:d})});
+          if(z&&v.length){
+            v.sort(function(x,y){return Math.abs(x.h-z)-Math.abs(y.h-z)||(size[1]?Math.abs(x.k-size[1])-Math.abs(y.k-size[1]):0)});
+            only=v[0].d;max='';less=v.some(function(x){return x.h>v[0].h});
+          }else if(top&&v.length){
+            const f=v.filter(function(x){return x.h<=top+8}).map(function(x){return +x.d.slice(1)});
+            if(f.length&&f.length<v.length)max=String(Math.max.apply(null,f));
+          }
+          // (one size by name, not a ceiling: with nothing from 720 up below a ceiling the server gives the size above it)
+          const n=v.map(function(x){return +x.d.slice(1)}),ok=n.filter(function(x){return x>=720&&x<=1440});
+          if(only?+only.slice(1)>1440:n.some(function(x){return x>1440&&(!max||x<=+max||!ok.some(function(y){return y<=+max}))})){
+            max='';if(ok.length)only='v'+Math.max.apply(null,ok);else none=true;
+          }
+          // The smaller sizes stay in the list below the wanted one: a TV whose line gets slow goes on in a smaller one instead of standing.
+          less2=!!only&&+only.slice(1)>=720&&n.some(function(x){return x<+only.slice(1)});
+        }
+        const c=to+'cut/'+tok+'/master.m3u8?a='+(each?opened:a)+(each?'&all=1&num='+aid:'')+(asIs?'':'&no=hevc')+(less2?'&max='+only.slice(1):only?'&only='+encodeURIComponent(only):'')+(max?'&max='+encodeURIComponent(max):'')+subs+(at>1?'&from='+at.toFixed(2):'');
         // (cut in HEVC only and the TV does not take it: the server converts the film itself)
-        if(asIs||(await fetch(c,{credentials:'same-origin'})).ok)return c;
-        aid=+a+1;q.delete('audio');q.delete('q');
+        if(!none&&(asIs||(await fetch(c,{credentials:'same-origin'})).ok))return c;
+        aid=+a+1;q.delete('audio');if(stage&&!burn&&!less)q.delete('q');else if(burn||stage)only?q.set('q','h'+only.slice(1)):q.delete('q');else if(less)q.set('q','h'+only.slice(1));else q.delete('q');
       }
+      // How large the film is: what the phone showed, or what the server says.
+      let how=q.get('q')||'original',wide=size[3]||0;
+      const pick=+(how.match(/^h(\d+)$/)||[])[1]||0;
+      if(!pick&&wide<=2600&&!stage){
+        const f=id||(u.pathname.match(/\/api\/\w+\/(\d+)(?:\/|$)/)||[])[1];
+        if(f)try{const r=await fetch(base+'/media/'+f,{credentials:'same-origin',headers:{requesttoken:OC.requestToken,Accept:'application/json'}});
+          if(r.ok){const i=await r.json();wide=Math.max(wide,i.width||0,(i.height||0)*16/9)}}catch(e){}
+      }
+      // The second try (not as it is): never more than Full HD.
+      if(pick?pick>(asIs?1440:1080):!asIs||burn||stage||wide>2600)how=stage&&asIs&&(burn||/^(x|t|one)$/.test(stage.split('/')[2]||''))?'h1440':'h1080'; // (the server never makes it larger than the film)
+      if(size[4]&&+how.slice(1)>size[4])how='h'+size[4];
       const s=q.has('audio')?q.get('audio'):String(Math.max(0,aid-1));
-      return to+'hls/'+tok+'/index.m3u8?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(q.get('q')||'original')+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9';
+      // stage: "name/0" = a new showing ("name/0/t": on a TV; "name/0/x": there, but not the film's own picture), "name/K/two" or "name/K/one" = the change after copy K.
+      // In a list of two kinds the even copies hold the film's own picture (nothing to convert), the odd ones a converted one.
+      const st=stage.split('/'),own=!!stage&&asIs&&(!pick||pick>1440)&&!size[4]&&!burn&&st[2]!=='x'&&st[2]!=='one';
+      let where='',orig=own?'&orig=1':'';
+      if(stage){
+        if(st[1]==='0'&&(!st[2]||st[2]==='x'||st[2]==='t'))where=st[0]+'/index.m3u8';
+        else{let k=+st[1]+1;if(st[2]==='two'&&(k%2===0)!==own)k++;where=st[0]+'/'+k+'/set'}
+      }
+      const end='?start='+Math.max(0,at).toFixed(2)+'&q='+encodeURIComponent(how)+'&audio='+encodeURIComponent(s)+'&caps='+(asIs?'hevc,hevc10,hdr,':'')+'noav1,novp9'+subs+'&tv='+tv;
+      let no='';
+      if(!orig&&stage&&!burn)no=size[4]?'slow line':st[2]==='x'?'TV refused':st[2]==='one'?'as before':'';
+      if(orig&&/index/.test(where)){
+        // May this film go as it is? (An older server answers with the list itself.)
+        let two=false;
+        try{const r=await fetch(to+'stage/'+tok+'/'+where+end+orig+'&look=1',{credentials:'same-origin'});if(r.ok&&/json/.test(r.headers.get('content-type')||'')){const j=await r.json();two=j.two===true;no=j.why||''}}catch(e){}
+        if(!two)orig='';
+      }
+      if(stage)return to+'stage/'+tok+'/'+where+end+orig+(no?'&why='+encodeURIComponent(no):'');
+      return to+'hls/'+tok+'/index.m3u8'+end;
     }catch(e){return ''}
     """#
 
-    /// The page keeps a silent <video> as its clock while the app's player shows the film. As a real sound it fought with VLC
-    /// for the iPhone's sound: iOS stopped one of the two each time the other started, and the film stood and went by turns.
+    /// The film's poster as base64 (at most 2 MB), or an empty text. Only from the person's own server. Runs in the page.
+    static let poster = #"""
+    try{
+      const u=new URL(url,location.href);
+      if(u.host!==location.host)return '';
+      const r=await fetch(u.href,{credentials:'same-origin'});
+      if(!r.ok||!/^image\//.test(r.headers.get('content-type')||''))return '';
+      const b=new Uint8Array(await r.arrayBuffer());
+      if(b.length>2e6)return '';
+      let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));
+      return btoa(s);
+    }catch(e){return ''}
+    """#
+
+    /// The page keeps a silent <video> as its clock while the app's player shows the film. As a real sound it fought with
+    /// the app's player for the iPhone's sound: iOS stopped one of the two each time the other started, and the film stood and went by turns.
     /// So for that silent track the <video> becomes a clock made of code: same properties and events, no sound at all.
     static let clock = #"""
     (function(){
@@ -202,18 +279,18 @@ enum Shims {
     window.NVHome=(function(){
     var D=__NV_DATA__;
     var P=function(m,d){try{window.webkit.messageHandlers.nv.postMessage({m:m,d:d})}catch(e){}};
-    function clean(s){s=(s||'').trim();if(!s)return '';if(!/^https?:\/\//i.test(s))s='https://'+s;
+    function clean(s){s=(s||'').replace(/\s+/g,'');if(!s)return '';if(!/^https?:\/\//i.test(s))s='https://'+s;
     s=s.replace(/\/(index\.php)?(\/apps\/.*|\/login.*)?$/i,'').replace(/\/+$/,'');var m=/^https?:\/\/([^\/?#]+)/i.exec(s);return m&&m[1]?s:''}
     var ROOM=/^(https?:\/\/[^\/]+(?:\/[^?#]*?)?)\/(?:index\.php\/)?apps\/nextview\/party\/([A-Za-z0-9_-]+)/i;
     return {
       data:function(){return JSON.stringify(D)},
-      library:function(t){var s=clean(t);if(!s)return false;D.server=s;P('library',s);return true},
+      library:function(t){var s=clean(t);if(!s)return false;D.server=s;P(/^\s*https?:/i.test(t)?'library':'libraryBare',s);return true},
       signOut:function(){D.server='';P('signOut',null)},
       quit:function(){},
       option:function(n,on){P('option',{n:n,on:!!on})},
       playLocal:function(){},dropLocal:function(){},
       watch:function(id){P('watch',String(id))},
-      room:function(t){t=(t||'').trim();if(!ROOM.test(t))return false;P('room',t);return true},
+      room:function(t){t=(t||'').replace(/\s+/g,'');if(t&&!/^https?:\/\//i.test(t))t='https://'+t;if(!ROOM.test(t))return false;P('room',t);return true},
       forget:function(l){P('forget',l)},
       remember:function(j){P('remember',j)},
       player:function(on){P('player',!!on)},

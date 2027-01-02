@@ -164,7 +164,7 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 			<span class="t"><b data-t="openLib"></b><small id="host"></small></span>
 			<span class="go"><svg viewBox="0 0 24 24"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg></span>
 		</div>
-		<form class="glass" id="srvForm" hidden>
+		<form class="glass" id="srvForm" novalidate hidden>
 			<div class="field">
 				<svg class="lead" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
 				<span class="pre" id="pre">https://</span><input id="srv" type="text" inputmode="url" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="cloud.example.com">
@@ -188,7 +188,7 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 
 	<section class="sect">
 		<div class="cap"><span data-t="join"></span></div>
-		<form class="glass" id="roomForm">
+		<form class="glass" id="roomForm" novalidate>
 			<div class="field">
 				<svg class="lead" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
 				<input id="link" type="url" inputmode="url" autocapitalize="off" spellcheck="false" data-ph="roomPh">
@@ -299,16 +299,17 @@ main { position: relative; z-index: 1; width: 100%; max-width: 440px; margin: 0 
 	$('change').onclick = function () { editing = !editing; drawLib(); if (editing) setTimeout(function () { $('srv').focus(); $('srv').select() }, 50) }
 	// "https://" stands before the field: only the domain is typed. A whole address pasted loses its own "https://".
 	function pre() { $('pre').hidden = /^http:\/\//i.test($('srv').value) }
+	var own = false // "https://" was typed or pasted: then it stays that, also at home
 	$('srv').addEventListener('input', function () {
 		var v = $('srv').value, n = v.replace(/^\s*(?:https:\/\/)+/i, '')
-		if (n !== v) $('srv').value = n
+		if (n !== v) { $('srv').value = n; own = true } else if (!v) own = false
 		pre()
 	})
 	$('srvForm').onsubmit = function (e) {
 		e.preventDefault()
 		var v = $('srv').value.replace(/\s+/g, '').replace(/^(?:https:\/\/)+/i, '')
 		$('srvErr').classList.remove('on')
-		if (!v || !A.library(v)) { void $('srvErr').offsetWidth; $('srvErr').classList.add('on') }
+		if (!v || !A.library(own && !/^http:/i.test(v) ? 'https://' + v : v)) { void $('srvErr').offsetWidth; $('srvErr').classList.add('on') }
 	}
 
 	// Room by link: "Paste" while the field is empty, the arrow once there is text.

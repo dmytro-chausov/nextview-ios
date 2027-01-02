@@ -5,7 +5,8 @@ import Network
 /// the player asks here, this adds the Cookie of the signed-in page and fetches from the server. Playlists (.m3u8) are
 /// rewritten so that the pieces come through here too. Other hosts (a CDN, say) come through here too, without the cookie:
 /// iOS checks their certificates, mpv would not.
-/// The first answer 401/403 is passed on at once and reported (no endless retries against the server's protection).
+/// 401/403: once more with the page's cookies as they are now (Nextcloud changes them), then it is passed on and reported (no
+/// endless retries against the server's protection). 502/503/504: the piece is still being made, or the server starts anew: asked again.
 /// The size of the picture picked on the page: height and kbit/s (0 = the player chooses, not above `top`).
 /// `any`: every size up to that one stays in the list, iOS' own player changes between them by itself.
 struct FilmSize: Equatable { var h = 0, kbps = 0, top = 0, any = false }
@@ -14,18 +15,29 @@ final class AuthProxy: NSObject {
     static let shared = AuthProxy()
 
     var cookie = ""                    // the Cookie header of the signed-in page
+    /// The same as cookies, for the player that gives a film to a TV.
+    var cookies: [HTTPCookie] = []
     var hosts = Set<String>()          // hosts that get the cookie (the person's own server)
     var userAgent = ""
-    var onAuthFailed: (Int, String) -> Void = { _, _ in }
+    /// (code, address, asked for by this player, the answer came from Nextcloud itself?)
+    var onAuthFailed: (Int, String, String, Bool) -> Void = { _, _, _, _ in }
+    /// Take the page's cookies anew, then go on.
+    var freshCookies: (@escaping () -> Void) -> Void = { $0() }
+    /// Does this address belong to that player?
+    func owned(_ wrapped: URL?, by o: String) -> Bool { wrapped.map { root($0) == o } ?? false }
+    fileprivate func ours(_ u: URL) -> Bool { q.sync { u.host.map { hosts.contains($0.lowercased()) } ?? false } }
+    fileprivate func cookieFor(_ u: URL) -> String? {
+        q.sync { u.host.map { hosts.contains($0.lowercased()) } == true && !cookie.isEmpty ? cookie : nil }
+    }
 
     private let q = DispatchQueue(label: "nv.proxy")
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
-    fileprivate struct Entry { let url: URL, size: FilmSize?, aid: Int, root: String, budget: Int, until: Double, owner: String }
+    fileprivate struct Entry { let url: URL, size: FilmSize?, aid: Int, sounds: Bool, root: String, budget: Int, until: Double, owner: String }
     private var map: [String: Entry] = [:]
     private var ladders: [String: Ladder] = [:]
     private let meter = NSLock()
-    private var speeds: [(at: Date, kbps: Double)] = []
+    private var meterOf = Meter()
     private var counter = 0
 
     struct Level: Equatable { let h: Int, kbps: Int }
@@ -87,6 +99,17 @@ final class AuthProxy: NSObject {
         return !o.isEmpty && q.sync { !heard.contains(o) }
     }
 
+    /// What a player asked for last and what it got: for the log when it gives up. Names and numbers only, no address.
+    private var told: [String: [String]] = [:]
+    fileprivate func note(_ owner: String, _ u: URL, _ what: String) {
+        let c = u.pathComponents.suffix(2).filter { $0.count < 12 }
+        meter.lock(); defer { meter.unlock() }
+        if told.count > 12 { told.removeAll() }
+        told[owner, default: []].append(c.joined(separator: "/") + " " + what)
+        if told[owner]!.count > 8 { told[owner]!.removeFirst() }
+    }
+    func answers(_ wrapped: URL) -> String { let r = root(wrapped); meter.lock(); defer { meter.unlock() }; return (told[r] ?? []).joined(separator: ", ") }
+
     /// For the statistics: requests on their way, the longest wait for an answer, how many had to be asked again.
     func status() -> String {
         let (n, wait, r, w) = q.sync { (jobs.count, jobs.values.map { $0.waits() }.max() ?? 0, repeats, why) }
@@ -129,13 +152,13 @@ final class AuthProxy: NSObject {
 
     /// The address the player should use for `url` (the url itself when the proxy is not running).
     /// `aid`: which sound track of a list with several (1 = the first, 0 = as it is); `root`: the film's list this one belongs to.
-    func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, root: String? = nil, budget: Int = 0, until: Double = 0, owner: String? = nil) -> URL {
+    func wrap(_ url: URL, size: FilmSize? = nil, aid: Int = 0, sounds: Bool = false, root: String? = nil, budget: Int = 0, until: Double = 0, owner: String? = nil) -> URL {
         start()
         guard port != 0, url.host != nil, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return url }
         return q.sync {
             counter += 1
             let id = String(counter)
-            map[id] = Entry(url: url, size: size, aid: aid, root: root ?? id, budget: budget, until: until, owner: owner ?? id)
+            map[id] = Entry(url: url, size: size, aid: aid, sounds: sounds, root: root ?? id, budget: budget, until: until, owner: owner ?? id)
             if owner == nil { owners.insert(id) }
             let name = url.lastPathComponent.isEmpty ? "x" : url.lastPathComponent
             return URL(string: "http://127.0.0.1:\(port)/u/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "x")") ?? url
@@ -153,21 +176,23 @@ final class AuthProxy: NSObject {
 
     /// Speed of the connection, kbit/s, from the last pieces; one that is taking long counts at once. nil = nothing measured.
     func speed() -> Double? {
-        let slow = q.sync { jobs.values.compactMap { $0.entry.until > 0 ? $0.running() : nil }.min() }
+        let slow = q.sync { jobs.values.compactMap { $0.running() }.min() }
         meter.lock(); defer { meter.unlock() }
-        let l = speeds.filter { Date().timeIntervalSince($0.at) < 90 }.suffix(5).map { $0.kbps }.sorted()
-        if l.isEmpty { return slow }
-        return min(l[(l.count - 1) / 2], slow ?? .infinity)
+        guard let k = meterOf.kbps(at: ProcessInfo.processInfo.systemUptime) else { return slow }
+        return min(k, slow ?? .infinity)
     }
 
-    fileprivate func measured(_ kbps: Double) {
-        meter.lock(); speeds.append((Date(), kbps)); if speeds.count > 12 { speeds.removeFirst() }; meter.unlock()
+    fileprivate func came(_ n: Int, goes: Bool) {
+        meter.lock(); meterOf.came(n, goes: goes, at: ProcessInfo.processInfo.systemUptime); meter.unlock()
     }
 
-    func forgetSpeed() { meter.lock(); speeds.removeAll(); meter.unlock() }
+    func forgetSpeed() { meter.lock(); meterOf.clear(at: ProcessInfo.processInfo.systemUptime); meter.unlock() }
 
     /// After a longer sleep of the app iOS may have taken the socket away without a word: a new one for the next film.
     func restart() { listener?.cancel(); listener = nil; port = 0 }
+
+    /// The server makes it while the film plays: it may take its time.
+    fileprivate static func made(_ u: URL) -> Bool { u.path.contains("/hls/") || u.path.contains("/cast/stage/") }
 
     // MARK: connections
 
@@ -193,7 +218,13 @@ final class AuthProxy: NSObject {
         let parts = (lines.first ?? "").split(separator: " ")
         guard parts.count >= 2, parts[0] == "GET" || parts[0] == "HEAD" else { fail(c, 405); return }
         let comps = parts[1].split(separator: "/", omittingEmptySubsequences: true)
-        guard comps.count >= 2, comps[0] == "u", let entry = map[String(comps[1])] else { fail(c, 404); return }
+        guard comps.count >= 2, comps[0] == "u", var entry = map[String(comps[1])] else { fail(c, 404); return }
+        if entry.url.path.contains("/cast/stage/") && entry.url.absoluteString.hasSuffix("/") {
+            // The folder of a list with thousands of pieces: what is asked for stands behind its number.
+            let rest = comps.dropFirst(2).map(String.init).joined(separator: "/")
+            guard rest.range(of: "^[0-9]/(s[0-9]{5}\\.(ts|m4s)|init\\.mp4)$", options: .regularExpression) != nil, let u = URL(string: entry.url.absoluteString + rest) else { fail(c, 404); return }
+            entry = Entry(url: u, size: nil, aid: 0, sounds: false, root: entry.root, budget: 0, until: rest.hasSuffix("init.mp4") ? 0 : 1, owner: entry.owner)
+        }
         heard.insert(entry.owner)
         let url = entry.url
         var range: String?
@@ -229,15 +260,25 @@ final class AuthProxy: NSObject {
     }
 
     /// Playlist: every address in it goes through here.
-    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, root: String, budget: Int, owner: String) -> Data {
+    fileprivate func rewrite(_ body: Data, base: URL, size: FilmSize?, aid: Int, sounds: Bool, root: String, budget: Int, owner: String) -> Data {
         guard var text = String(data: body, encoding: .utf8) else { return body }
         if let z = size {
             let all = AuthProxy.levels(text)
             text = AuthProxy.only(z, of: text, budget: budget)
             if let c = AuthProxy.levels(text).first, !root.isEmpty { q.sync { ladders[root] = Ladder(all: all, chosen: c) } }
         }
+        if base.path.contains("/cast/stage/"), let dir = URL(string: "./", relativeTo: base)?.absoluteURL, var c = URLComponents(url: dir, resolvingAgainstBaseURL: false) {
+            // Thousands of pieces, several times over: one entry for their folder, not one for each.
+            c.query = nil
+            let to = wrap(c.url ?? dir, root: root, owner: owner).deletingLastPathComponent().absoluteString
+            let out = text.components(separatedBy: "\n").map { l -> String in
+                if l.hasPrefix("#EXT-X-MAP:") { return l.replacingOccurrences(of: "URI=\"", with: "URI=\"" + to) }
+                return l.isEmpty || l.hasPrefix("#") ? l : to + l
+            }
+            return Data(out.joined(separator: "\n").utf8)
+        }
         var ends: [Double] = []
-        text = AuthProxy.onlySound(aid, of: text)
+        text = sounds ? AuthProxy.allSounds(aid, of: text) : AuthProxy.onlySound(aid, of: text)
         if text.contains("#EXTINF:") && !root.isEmpty {
             var at = 0.0, l: [Double] = []
             for line in text.components(separatedBy: "\n") where line.hasPrefix("#EXTINF:") {
@@ -332,6 +373,22 @@ final class AuthProxy: NSObject {
         return lines.enumerated().filter { !gone.contains($0.offset) }.map { $0.element }.joined(separator: "\n")
     }
 
+    /// The same for iOS' own player: every sound track stays, so that it can change the sound by itself in the running film. The names begin
+    /// with their place in the list ("2. English"): by that the asked one is found again. The asked one is the one it begins with.
+    static func allSounds(_ aid: Int, of text: String) -> String {
+        var lines = text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
+        let at = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-MEDIA:") && lines[$0].contains("TYPE=AUDIO") }
+        guard at.count > 1 else { return text }
+        let first = aid > 0 && aid <= at.count ? at[aid - 1] : (at.first { lines[$0].contains("DEFAULT=YES") } ?? at[0])
+        for (n, i) in at.enumerated() {
+            var l = lines[i].replacingOccurrences(of: ",DEFAULT=YES", with: "").replacingOccurrences(of: ",DEFAULT=NO", with: "")
+                .replacingOccurrences(of: ",AUTOSELECT=YES", with: "").replacingOccurrences(of: ",AUTOSELECT=NO", with: "")
+            l = l.replacingOccurrences(of: "NAME=\"", with: "NAME=\"\(n + 1). ")
+            lines[i] = l + (i == first ? ",DEFAULT=YES,AUTOSELECT=YES" : ",DEFAULT=NO,AUTOSELECT=YES")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// A list with several sound tracks: only the asked one stays. The player keeps them in an order of its own (by name),
     /// so asking it for "the first" could give another language.
     static func onlySound(_ aid: Int, of text: String) -> String {
@@ -354,7 +411,7 @@ final class AuthProxy: NSObject {
         // Only on `net`:
         private var task: URLSessionDataTask?
         private var isList = false, body = Data(), type = "", status = 200, done = false
-        private var headSent = false, tries = 0, got = 0, skip = 0, askedAt = Date()
+        private var headSent = false, refused = 0, busy = 0, tries = 0, got = 0, skip = 0, askedAt = Date()
         // The player reads slower than the network brings: at most a few megabytes wait in memory, then the server waits.
         private let lock = NSLock()
         private var waiting = 0, held = false, answered = false
@@ -369,11 +426,13 @@ final class AuthProxy: NSObject {
 
         /// Bytes came within the last seconds (or it was asked for just now).
         func fresh() -> Bool { locked { Date().timeIntervalSince(last) < 4 } }
-        /// kbit/s of a piece that is taking long already.
+        /// kbit/s of a piece that is stuck: nothing has come for a while. (No first word yet: only where the piece lies ready; a size
+        /// the server makes while the film plays may take its time, that says nothing about the line.)
         func running() -> Double? {
             locked {
-                let t = Date().timeIntervalSince(asked)
-                return t > 3 && !wasHeld ? Double(bytes) * 8 / 1000 / t : nil
+                if wasHeld { return nil }
+                guard let f = first else { return entry.until > 0 && Date().timeIntervalSince(asked) > 3 && !AuthProxy.made(entry.url) ? 0 : nil }
+                return Date().timeIntervalSince(last) > 2 ? Double(bytes) * 8 / 1000 / Date().timeIntervalSince(f) : nil
             }
         }
         /// Seconds without the first word of the server.
@@ -397,6 +456,7 @@ final class AuthProxy: NSObject {
             askedAt = Date(); body = Data(); skip = 0
             locked { answered = false; last = askedAt }
             var r = req
+            if refused > 0, let c = proxy.cookieFor(entry.url) { r.setValue(c, forHTTPHeaderField: "Cookie") }
             if got > 0 {
                 // "bytes=a-b" of the player, moved on by what it already has
                 let p = (range ?? "bytes=0-").replacingOccurrences(of: "bytes=", with: "").components(separatedBy: "-")
@@ -414,7 +474,7 @@ final class AuthProxy: NSObject {
                 guard let self = self, !self.done else { return }
                 let (ans, idle, held) = self.locked { (self.answered, Date().timeIntervalSince(self.last), self.held) }
                 // A size the server makes while the film plays may take its time; everything else is ready there.
-                let slow = self.entry.url.path.contains("/hls/")
+                let slow = AuthProxy.made(self.entry.url)
                 if !ans { if Date().timeIntervalSince(self.askedAt) > (slow ? 25 : 5 + 3 * Double(self.tries)) { self.again("no answer") } }
                 else if !held && idle > (slow ? 15 : 8) { self.again("stopped") }
                 self.look()
@@ -437,6 +497,22 @@ final class AuthProxy: NSObject {
             ask(after: askedAt)
         }
 
+        /// The same request again after a moment; the player only sees that it takes longer.
+        private func later(_ s: Double, _ why: String, fresh: Bool) {
+            proxy.repeated(why)
+            locked { wasHeld = true; answered = false; last = Date() }
+            askedAt = Date()
+            task = nil
+            net.asyncAfter(deadline: .now() + s) { [weak self] in
+                guard let self = self, !self.done else { return }
+                if !fresh { self.ask(after: nil); return }
+                self.proxy.freshCookies { [weak self] in
+                    guard let self = self else { return }
+                    self.net.async { if !self.done && self.task == nil { self.ask(after: nil) } }
+                }
+            }
+        }
+
         /// The server's first word. false = nothing more is wanted.
         func answer(_ t: URLSessionTask, _ response: URLResponse) -> Bool {
             guard !done, t === task, let h = response as? HTTPURLResponse else { return false }
@@ -447,8 +523,14 @@ final class AuthProxy: NSObject {
                 end(); return false
             }
             status = h.statusCode
+            proxy.note(entry.owner, entry.url, "\(status)" + (h.expectedContentLength >= 0 ? " \(h.expectedContentLength)" : ""))
             type = h.value(forHTTPHeaderField: "Content-Type") ?? ""
-            if status == 401 || status == 403 { proxy.onAuthFailed(status, entry.url.absoluteString) }
+            let mine = status >= 400 && proxy.ours(entry.url)
+            if mine && (status == 401 || status == 403) {
+                if refused < 1 { refused += 1; later(1, "refused with \(status)", fresh: true); return false }
+                proxy.onAuthFailed(status, entry.url.absoluteString, entry.owner, type.lowercased().contains("json"))
+            }
+            if mine && [502, 503, 504].contains(status) && busy < 8 { busy += 1; later(2, "server busy \(status)", fresh: false); return false }
             isList = type.lowercased().contains("mpegurl") || entry.url.path.lowercased().hasSuffix(".m3u8")
             if !isList {
                 var head = "HTTP/1.1 \(status) x\r\nConnection: close\r\n"
@@ -470,6 +552,8 @@ final class AuthProxy: NSObject {
             if skip > 0 { let k = min(skip, data.count); skip -= k; data = Data(data.dropFirst(k)) }
             let n = data.count
             got += n
+            let (free, goes) = locked { (!wasHeld, first != nil) }
+            if free && n > 0 { proxy.came(n, goes: goes) }
             let stop: Bool = locked {
                 last = Date(); waiting += n; bytes += n
                 if first == nil { first = last }
@@ -505,13 +589,8 @@ final class AuthProxy: NSObject {
                 if !headSent { conn.send(content: Data("HTTP/1.1 504 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in }) }
                 end(); return
             }
-            if entry.until > 0 && (status == 200 || status == 206) {
-                let (n, f, h) = locked { (bytes, first, wasHeld) }
-                // From the first byte on; half of the wait for it belongs to the way there.
-                if let f = f, n > 100_000, !h { proxy.measured(Double(n) * 8 / 1000 / max(0.1, Date().timeIntervalSince(f) + min(0.3, f.timeIntervalSince(asked) / 2))) }
-            }
             if isList {
-                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: entry.url, size: entry.size, aid: entry.aid, root: entry.root, budget: entry.budget, owner: entry.owner) : body
+                let out = (status == 200 || status == 206) ? proxy.rewrite(body, base: entry.url, size: entry.size, aid: entry.aid, sounds: entry.sounds, root: entry.root, budget: entry.budget, owner: entry.owner) : body
                 let head = "HTTP/1.1 \(status == 206 ? 200 : status) x\r\nContent-Type: \(type.isEmpty ? "application/vnd.apple.mpegurl" : type)\r\nContent-Length: \(out.count)\r\nConnection: close\r\n\r\n"
                 conn.send(content: Data(head.utf8) + out, completion: .contentProcessed { _ in })
             }

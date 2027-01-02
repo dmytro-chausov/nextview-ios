@@ -2,13 +2,20 @@ name: lab
 on: { push: { branches: [lab-lists] } }
 permissions: { contents: read }
 jobs:
-  list:
+  door:
     strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: |
-          (cd lab && python3 -m http.server 8009 >/dev/null 2>&1 &)
-          sleep 2; swiftc lab/two.swift -o two
-          perl -e 'alarm 30; exec @ARGV' ./two http://127.0.0.1:8009/mix/l.m3u8 24 own || true
+          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          xcrun simctl boot "$UDID" &
+          brew install -q xcodegen >/dev/null 2>&1; xcodegen -q
+          xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error" | head
+          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app" || exit 1
+          (python3 -m http.server 8009 > srv.log 2>&1 &)
+          for t in 127.0.0.1:8009 nobody.invalid http://127.0.0.1:8009; do echo "APP == $t"; SIMCTL_CHILD_NVTYPE=$t perl -e 'alarm 40; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.nextview.ios 2>&1 | grep APP || true
+          xcrun simctl terminate "$UDID" app.nextview.ios; xcrun simctl uninstall "$UDID" app.nextview.ios; xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/NextView.app"; done
+          sed 's/^/APP srv /' srv.log | head -20

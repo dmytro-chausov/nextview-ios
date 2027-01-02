@@ -144,7 +144,15 @@ final class Mpv: Engine {
     func rate(_ r: Double) { settle(); locked { _speed = r }; put("speed", String(format: "%.4f", r)) }
     func mute(_ on: Bool) { put("mute", on ? "yes" : "no") }
     func volume(_ v: Double) { put("volume", String(v)) }
-    func sound(_ aid: Int) { put("aid", aid > 0 ? String(aid) : "auto") }
+    /// The new track is not in memory yet: mpv reads the file again from here and stands for a moment. It goes on as soon as a little is there.
+    func sound(_ aid: Int) {
+        soundNo += 1
+        let no = soundNo
+        put("cache-pause-wait", "0.2")
+        put("aid", aid > 0 ? String(aid) : "auto")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if let s = self, s.soundNo == no { s.put("cache-pause-wait", "1.5") } }
+    }
+    private var soundNo = 0
     func subtitles(_ sid: Int) { put("sid", sid > 0 ? String(sid) : "no") }
     /// Without a picture (the app is not seen: iOS lets nobody draw then) or with it again.
     func picture(_ on: Bool) { locked { seen = on }; put("vid", on ? "auto" : "no") }
@@ -249,7 +257,8 @@ final class Mpv: Engine {
                 let s: DispatchSemaphore? = locked { defer { hidden = nil }; return hidden }
                 s?.signal()
             case MPV_EVENT_LOG_MESSAGE:
-                if let d = e.pointee.data {
+                // (one that is being closed gets nothing any more and says so: no fault of the film)
+                if let d = e.pointee.data, !locked({ closed }) {
                     let l = d.assumingMemoryBound(to: mpv_event_log_message.self).pointee
                     MpvLog.shared.add(String(cString: l.prefix) + ": " + String(cString: l.text).trimmingCharacters(in: .whitespacesAndNewlines))
                 }

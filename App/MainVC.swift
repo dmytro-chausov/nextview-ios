@@ -4,7 +4,10 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.6.0"
+var labTyped = false
+let appVersion = "0.7.6"
+/// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
+private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -155,10 +158,26 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         dim.isHidden = true; glow.isHidden = true
 
         film.js = { [weak self] s in self?.js(s) }
-        film.signed = { [weak self] url, id, aid, at, asIs, done in
+        AuthProxy.shared.freshCookies = { [weak self] go in
+            DispatchQueue.main.async { if let s = self { s.takeCookies { _ in go() } } else { go() } }
+        }
+        film.signed = { [weak self] url, id, aid, at, asIs, so, size, all, burn, stage, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
-            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs], in: nil, in: .page) { r in
-                if case .success(let v) = r, let a = v as? String, !a.isEmpty { done(a) } else { done(nil) }
+            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "all": all, "burn": burn, "stage": stage, "tv": tvName], in: nil, in: .page) { r in
+                guard case .success(let v) = r, let a = v as? String, !a.isEmpty else { done(nil); return }
+                self?.takeCookies { _ in
+                    // iOS' player sends the cookies it finds in the app's own store: only those that outlive the app are there, and with
+                    // such a part Nextcloud signs in anew by itself and throws the page out. So the store gets all of them.
+                    AuthProxy.shared.cookies.forEach { HTTPCookieStorage.shared.setCookie($0) }
+                    done(a)
+                }
+            }
+        }
+        film.poster = { [weak self] url, done in
+            guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
+            w.callAsyncJavaScript(Shims.poster, arguments: ["url": url], in: nil, in: .page) { r in
+                guard case .success(let v) = r, let a = v as? String, let d = Data(base64Encoded: a) else { done(nil); return }
+                done(UIImage(data: d))
             }
         }
         film.webWidth = { [weak self] in self?.web.bounds.width ?? 0 }
@@ -343,6 +362,16 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         web.isHidden = false
     }
 
+    /// The server's address was typed without "https://", and no page of it has come yet.
+    private var bareServer = false
+
+    /// An address inside one's own four walls: nothing of it goes over the internet.
+    static func atHome(_ host: String) -> Bool {
+        let h = host.lowercased(), n = h.split(separator: ".").map { Int($0) ?? -1 }
+        if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".lan") || h.hasSuffix(".home.arpa") || (!h.isEmpty && !h.contains(".") && !h.contains(":")) { return true }
+        return n.count == 4 && !n.contains { $0 < 0 || $0 > 255 } && (n[0] == 10 || n[0] == 127 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && (16...31).contains(n[1])))
+    }
+
     private func openLibrary() {
         guard !server.isEmpty, let u = URL(string: server + "/index.php/apps/nextview/") else { showSetup(); return }
         prepareWeb()
@@ -376,6 +405,24 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     /// Where a remembered password belongs: this server's sign-in, or one room. Only https pages of our own server.
+    /// The page's cookies for the person's own server, as they are now, for the app's players.
+    private func takeCookies(_ then: @escaping (MainVC) -> Void) {
+        let hs = Set([hostOf(server), extraHost].filter { !$0.isEmpty })
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] all in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let mine = all.filter { c in
+                    let dom = (c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain).lowercased()
+                    return hs.contains { $0 == dom || $0.hasSuffix("." + dom) }
+                }
+                AuthProxy.shared.cookie = HTTPCookie.requestHeaderFields(with: mine)["Cookie"] ?? ""
+                AuthProxy.shared.cookies = mine
+                AuthProxy.shared.hosts = hs
+                then(self)
+            }
+        }
+    }
+
     private func credKey(_ url: String) -> String? {
         guard let u = URL(string: url), u.scheme?.lowercased() == "https", allowed(u), let h = u.host?.lowercased() else { return nil }
         let r = roomKey(url)
@@ -526,21 +573,11 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                 return
             }
             // The signed-in session of the page goes along (own server only), then the film starts.
-            let hs = Set([hostOf(server), extraHost].filter { !$0.isEmpty })
-            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] all in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    let mine = all.filter { c in
-                        let dom = (c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain).lowercased()
-                        return hs.contains { $0 == dom || $0.hasSuffix("." + dom) }
-                    }
-                    AuthProxy.shared.cookie = HTTPCookie.requestHeaderFields(with: mine)["Cookie"] ?? ""
-                    AuthProxy.shared.hosts = hs
-                    // Asked here and not at the start: the answer waits for the page's own process.
-                    if self.film.userAgent.isEmpty { self.film.userAgent = (self.web.value(forKey: "userAgent") as? String) ?? "" }
-                    AuthProxy.shared.userAgent = self.film.userAgent
-                    self.film.play(o)
-                }
+            takeCookies { me in
+                // Asked here and not at the start: the answer waits for the page's own process.
+                if me.film.userAgent.isEmpty { me.film.userAgent = (me.web.value(forKey: "userAgent") as? String) ?? "" }
+                AuthProxy.shared.userAgent = me.film.userAgent
+                me.film.play(o)
             }
         case "command":
             guard let s = arg as? String, let dta = s.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: dta) as? [Any] else { return }
@@ -581,7 +618,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func homeMessage(_ name: String, _ arg: Any?) {
         switch name {
         case "library":
-            if let s = arg as? String { server = s; openLibrary() }
+            if let s = arg as? String { bareServer = false; server = s; openLibrary() }
+        case "libraryBare":
+            if let s = arg as? String { bareServer = true; server = s; openLibrary() }
         case "signOut":
             d.set(false, forKey: "signedIn")
             server = ""; continueJson = ""; continueFor = ""
@@ -667,7 +706,10 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
         guard w === web, let u = w.url?.absoluteString else { return }
+        print("APP loaded setup=\(showingSetup) " + u.prefix(80))
+        if showingSetup, let t = ProcessInfo.processInfo.environment["NVTYPE"], !labTyped { labTyped = true; w.evaluateJavaScript("NVHome.library('" + t + "')") { r, e in print("APP typed " + t, r ?? "nil", e?.localizedDescription ?? "") } }
         uncover()
+        if !showingSetup { bareServer = false }
         if !showingSetup { hasSession { _ in } } // remembered for the next start
         roomTimer?.invalidate()
         if roomKey(u) != "" {
@@ -676,7 +718,16 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        print("APP no answer, server \(server), bare \(bareServer), \((error as NSError).code)")
         guard w === web, (error as NSError).code != NSURLErrorCancelled else { return }
+        // Typed without "https://" and nobody answers that way: at home many servers have only plain http. On the internet never by
+        // itself: the password would travel for everybody to read.
+        if bareServer, server.hasPrefix("https://"), MainVC.atHome(hostOf(server)) {
+            bareServer = false
+            server = "http://" + server.dropFirst(8)
+            openLibrary()
+            return
+        }
         uncover()
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLStringErrorKey] as? String ?? server
         let page = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
