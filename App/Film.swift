@@ -53,6 +53,7 @@ final class Film: NSObject {
     private var timer: Timer?
     private var curUrl = "", title = ""
     private var playId = 0
+    private var filled = false // the page's button: the picture over the whole screen
     private var wantPlay = true, pauseSeq = 0, seekSeq = 0
     private var seen = false, seeking = false
     private var wantAid = 0, wantSid = 0
@@ -178,6 +179,7 @@ final class Film: NSObject {
             let v = AppleView(frame: view.bounds)
             let p = Apple(u, view: v, start: start, paused: waiting, silent: silent, speed: Double(speed), volume: volume, tv: tv, keep: keep)
             if keep != nil { v.onTv(true) }
+            if filled { p.fill(true) }
             p.onState = { [weak self] m in self?.changed(m) }
             p.onWindow = { [weak self, weak p] open, back, why in
                 guard let self = self, let p = p, self.player === p else { return }
@@ -192,6 +194,7 @@ final class Film: NSObject {
         let v = MpvView(frame: view.bounds)
         let p = Mpv(u, view: v, start: start, aid: aid, sid: inFile(u) ? wantSid : 0, paused: waiting, silent: silent, speed: Double(speed), volume: volume, agent: userAgent)
         p.onState = { [weak self] m in self?.changed(m) }
+        if filled { p.fill(true) }
         return (p, v)
     }
 
@@ -819,6 +822,9 @@ final class Film: NSObject {
         case "pause": setPause((v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false))
         case "speed":
             if let s = (v as? NSNumber)?.doubleValue, s >= 0.25, s <= 4 { speed = Float(s); p.rate(Double(speed)) }
+        case "panscan": // the page's button "fill the screen"
+            filled = ((v as? NSNumber)?.doubleValue ?? 0) > 0.5
+            p.fill(filled); next?.p.fill(filled)
         case "mute": muted = (v as? Bool) ?? ((v as? NSNumber)?.boolValue ?? false); applyVolume()
         case "volume":
             volume = max(0, min(300, (v as? NSNumber)?.doubleValue ?? 100)); applyVolume()

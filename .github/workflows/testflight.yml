@@ -40,8 +40,7 @@ jobs:
         with: { persist-credentials: false }
       - name: Build
         run: |
-          brew install xcodegen
-          xcodegen
+          for i in 1 2 3; do which xcodegen >/dev/null || brew install -q xcodegen 2>&1 | tail -3; done; xcodegen
           xcodebuild -quiet -project NextView.xcodeproj -scheme NextView -configuration Release -destination generic/platform=iOS \
             -derivedDataPath "$RUNNER_TEMP/xcode" -archivePath "$RUNNER_TEMP/NextView.xcarchive" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}.${{ github.run_attempt }}" \

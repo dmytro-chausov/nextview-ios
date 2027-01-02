@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 
-let appVersion = "0.7.6"
+let appVersion = "0.7.7"
 /// The TV's name for the server while the app runs: what it converts for a TV is one film, whoever fetches it (phone or TV).
 private let tvName = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
@@ -162,8 +162,9 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         }
         film.signed = { [weak self] url, id, aid, at, asIs, so, size, all, burn, stage, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
-            w.callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "all": all, "burn": burn, "stage": stage, "tv": tvName], in: nil, in: .page) { r in
-                guard case .success(let v) = r, let a = v as? String, !a.isEmpty else { done(nil); return }
+            // (the plain call: the Swift one needs a library that iOS 18 and older do not have, and the app would not even start there)
+            w.__callAsyncJavaScript(Shims.signed, arguments: ["url": url, "id": id, "aid": aid, "at": at, "asIs": asIs, "so": so.map { $0 as Any } ?? NSNull(), "size": size, "all": all, "burn": burn, "stage": stage, "tv": tvName], inFrame: nil, in: .page) { v, _ in
+                guard let a = v as? String, !a.isEmpty else { done(nil); return }
                 self?.takeCookies { _ in
                     // iOS' player sends the cookies it finds in the app's own store: only those that outlive the app are there, and with
                     // such a part Nextcloud signs in anew by itself and throws the page out. So the store gets all of them.
@@ -174,8 +175,8 @@ final class MainVC: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         }
         film.poster = { [weak self] url, done in
             guard let w = self?.web, let s = self, s.allowed(w.url) else { done(nil); return }
-            w.callAsyncJavaScript(Shims.poster, arguments: ["url": url], in: nil, in: .page) { r in
-                guard case .success(let v) = r, let a = v as? String, let d = Data(base64Encoded: a) else { done(nil); return }
+            w.__callAsyncJavaScript(Shims.poster, arguments: ["url": url], inFrame: nil, in: .page) { v, _ in
+                guard let a = v as? String, let d = Data(base64Encoded: a) else { done(nil); return }
                 done(UIImage(data: d))
             }
         }
